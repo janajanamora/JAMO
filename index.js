@@ -1,11 +1,13 @@
 /* ==========================================================================
-   Cai Header Bar v1.6.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.7.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
    - The header hides itself whenever the native menu/drawers are in use, so
      drawers are never trapped under it.
    - "+" opens a tray showing ST's real Chat Options / Extensions triggers.
+   - A c.ai-style play button under the character avatar reads the message aloud
+     with the phone's own voices (Web Speech API; no network, no API key).
    - Bundled local fonts (no external font links): Open Sans (c.ai) / Fira Sans
      (Lion original).
    ========================================================================== */
@@ -18,6 +20,9 @@
         mergeLeftButtons: true,
         placeholderMode: 'en', // 'en' | 'zh' | 'hide'
         fontMode: 'cai', // 'cai' (Open Sans) | 'lion' (Fira Sans) | 'theme' (leave theme font alone)
+        readAloud: true,
+        readVoice: 'en-US', // 'en-US' | 'en-GB' | 'voice:<voiceURI>'
+        readRate: 1,
     };
     const FONT_CLASSES = {
         cai: 'cai-font-open-sans',
@@ -271,7 +276,11 @@
         document.body.classList.toggle('cai-header-active', active);
         document.body.classList.toggle('cai-merge-left-buttons', active && Boolean(settings.mergeLeftButtons));
         document.body.classList.toggle('cai-hide-placeholder', active && settings.placeholderMode === 'hide');
+        document.body.classList.toggle('cai-read-aloud', active && Boolean(settings.readAloud) && Boolean(getSpeech()));
         applyFontMode(settings, active);
+        if (!active || !settings.readAloud) {
+            stopReading();
+        }
 
         if (!active) {
             setMenuOpen(false);
@@ -467,6 +476,23 @@
                             <option value="theme" ${sel('fontMode', 'theme')}>Use theme font</option>
                         </select>
                     </div>
+                    <label class="checkbox_label" for="cai_read_aloud">
+                        <input id="cai_read_aloud" type="checkbox" ${settings.readAloud ? 'checked' : ''} />
+                        <span>Read-aloud button under character avatar</span>
+                    </label>
+                    <div class="cai-setting-row">
+                        <label for="cai_read_voice">Reading voice (English)</label>
+                        <select id="cai_read_voice" class="text_pole"></select>
+                    </div>
+                    <div class="cai-setting-row">
+                        <label for="cai_read_rate">Reading speed</label>
+                        <select id="cai_read_rate" class="text_pole">
+                            <option value="0.7" ${sel('readRate', 0.7)}>Slow (0.7x)</option>
+                            <option value="0.85" ${sel('readRate', 0.85)}>Relaxed (0.85x)</option>
+                            <option value="1" ${sel('readRate', 1)}>Normal</option>
+                            <option value="1.15" ${sel('readRate', 1.15)}>Fast (1.15x)</option>
+                        </select>
+                    </div>
                     <div class="cai-setting-row">
                         <div id="cai_open_cleaner" class="menu_button menu_button_icon"><i class="fa-solid fa-broom"></i><span>Clean up chats (current character)</span></div>
                     </div>
@@ -487,9 +513,216 @@
         bind('#cai_merge_left_buttons', 'mergeLeftButtons', 'checked', applyEnabledState);
         bind('#cai_placeholder_mode', 'placeholderMode', 'value', applyEnabledState);
         bind('#cai_font_mode', 'fontMode', 'value', applyEnabledState);
+        bind('#cai_read_aloud', 'readAloud', 'checked', applyEnabledState);
+        bind('#cai_read_voice', 'readVoice', 'value', stopReading);
+        bind('#cai_read_rate', 'readRate', 'value', () => {
+            getSettings().readRate = Number(getSettings().readRate) || 1;
+            stopReading();
+        });
+        fillVoiceSelect();
+        // iOS hands out its voice list late, and not always with an event: refill on open too.
+        getSpeech()?.synth.addEventListener?.('voiceschanged', fillVoiceSelect);
+        block.querySelector('.inline-drawer-toggle').addEventListener('click', fillVoiceSelect);
         block.querySelector('#cai_open_cleaner').addEventListener('click', () => openCleaner());
     }
 
+
+    /* ---------------- Read aloud (▶ under the character avatar) ----------------
+       The button is added to ST's #message_template, so every message ST renders gets one;
+       messages already on screen are patched once. It speaks what is visible in the bubble. */
+
+    const reader = { token: 0, mes: null, utterances: [], watch: 0 };
+
+    function getSpeech() {
+        const synth = window.speechSynthesis;
+        const Utterance = window.SpeechSynthesisUtterance;
+        return typeof synth?.speak === 'function' && typeof Utterance === 'function' ? { synth, Utterance } : null;
+    }
+
+    function fillVoiceSelect() {
+        const select = document.getElementById('cai_read_voice');
+        const speech = getSpeech();
+        if (!select || !speech) return;
+        const current = getSettings().readVoice;
+        const options = [['en-US', 'US English'], ['en-GB', 'UK English']];
+        speech.synth.getVoices()
+            .filter((v) => /^en\b/i.test(v.lang))
+            .sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
+            .forEach((v) => options.push([`voice:${v.voiceURI}`, `${v.name} (${v.lang})`]));
+        if (!options.some(([value]) => value === current)) {
+            options.push([current, 'Saved voice (not loaded yet)']);
+        }
+        select.innerHTML = options
+            .map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('');
+        select.value = current;
+    }
+
+    function getReadableText(mes) {
+        const body = mes.querySelector('.mes_text');
+        if (!body) return '';
+        // innerText = only what is actually shown (skips hidden parts, keeps line breaks).
+        let text = body.innerText || '';
+        for (const pre of body.querySelectorAll('pre')) {
+            if (pre.innerText) text = text.replace(pre.innerText, ' ');
+        }
+        return text
+            .replace(/https?:\/\/\S+/g, ' ')
+            .replace(/[*_~`#|]+/g, ' ')
+            .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, ' ')
+            .replace(/[^\S\n]+/g, ' ')
+            .trim();
+    }
+
+    function sentenceLang(sentence) {
+        if (/[\u3040-\u30ff]/.test(sentence)) return 'ja-JP';
+        const han = (sentence.match(/\p{Script=Han}/gu) || []).length;
+        const latin = (sentence.match(/\p{Script=Latin}/gu) || []).length;
+        return han && han * 3 > latin ? 'zh-CN' : 'en';
+    }
+
+    /** Splits into sentence groups of ~240 characters, one language each. */
+    function splitForReading(text) {
+        const segmenter = typeof Intl?.Segmenter === 'function'
+            ? new Intl.Segmenter('en', { granularity: 'sentence' })
+            : null;
+        const chunks = [];
+        for (const line of text.split(/\n+/)) {
+            const sentences = segmenter
+                ? Array.from(segmenter.segment(line), (s) => s.segment)
+                : line.match(/[^.!?。！？…]+[.!?。！？…]*["'”’)]*\s*/g) || [line];
+            let current = null;
+            for (const sentence of sentences) {
+                if (!/[\p{L}\p{N}]/u.test(sentence)) continue;
+                const lang = sentenceLang(sentence);
+                if (current && current.lang === lang && current.text.length + sentence.length <= 240) {
+                    current.text += sentence;
+                } else {
+                    current = { lang, text: sentence };
+                    chunks.push(current);
+                }
+            }
+        }
+        return chunks;
+    }
+
+    function setReadingMes(mes) {
+        const paint = (target, on) => {
+            const btn = target?.querySelector('.cai-read-btn');
+            if (!btn) return;
+            btn.classList.toggle('is-reading', on);
+            btn.title = on ? 'Stop reading' : 'Read aloud';
+            btn.setAttribute('aria-label', btn.title);
+            const icon = btn.querySelector('i');
+            icon.classList.toggle('fa-play', !on);
+            icon.classList.toggle('fa-stop', on);
+        };
+        paint(reader.mes, false);
+        reader.mes = mes;
+        paint(mes, true);
+    }
+
+    function stopReading() {
+        if (!reader.mes) return;
+        reader.token += 1;
+        clearInterval(reader.watch);
+        reader.utterances = [];
+        setReadingMes(null);
+        getSpeech()?.synth.cancel();
+    }
+
+    function startReading(mes) {
+        const speech = getSpeech();
+        if (!speech) return;
+        const chunks = splitForReading(getReadableText(mes));
+        if (!chunks.length) {
+            window.toastr?.info?.('Nothing to read in this message.');
+            return;
+        }
+
+        const { synth, Utterance } = speech;
+        const settings = getSettings();
+        const wasBusy = synth.speaking || synth.pending;
+        stopReading();
+        if (wasBusy) synth.cancel();
+
+        const token = reader.token;
+        const picked = String(settings.readVoice).startsWith('voice:')
+            ? synth.getVoices().find((v) => `voice:${v.voiceURI}` === settings.readVoice)
+            : null;
+        const englishLang = picked?.lang || (settings.readVoice === 'en-GB' ? 'en-GB' : 'en-US');
+        let started = false;
+
+        // Kept on `reader`: WebKit drops the end event of utterances nobody references.
+        reader.utterances = chunks.map((chunk, i) => {
+            const u = new Utterance(chunk.text);
+            u.lang = chunk.lang === 'en' ? englishLang : chunk.lang;
+            if (chunk.lang === 'en' && picked) u.voice = picked;
+            u.rate = settings.readRate;
+            u.onstart = () => { started = true; };
+            u.onend = () => {
+                if (token === reader.token && i === chunks.length - 1) stopReading();
+            };
+            u.onerror = (e) => {
+                if (token !== reader.token) return;
+                stopReading();
+                if (!['canceled', 'interrupted'].includes(e.error)) {
+                    window.toastr?.warning?.(`Read aloud failed: ${e.error || 'unknown error'}`);
+                }
+            };
+            return u;
+        });
+        setReadingMes(mes);
+
+        const speakAll = () => {
+            if (token !== reader.token) return;
+            if (synth.paused) synth.resume();
+            reader.utterances.forEach((u) => synth.speak(u));
+
+            // ST itself cancels speech in places, and iOS can swallow end events: never leave
+            // the button stuck on "stop".
+            let idle = 0;
+            reader.watch = setInterval(() => {
+                idle = synth.speaking || synth.pending ? 0 : idle + 1;
+                if (idle < 3 && mes.isConnected) return;
+                stopReading();
+                if (!started) window.toastr?.warning?.('Read aloud: the system voice did not start.');
+            }, 700);
+        };
+        // The first speak() must run inside the tap (iOS). After a cancel(), WebKit needs a beat.
+        if (wasBusy) setTimeout(speakAll, 80); else speakAll();
+    }
+
+    function addReadButton(mes) {
+        const avatar = mes.querySelector('.mesAvatarWrapper .avatar');
+        if (!avatar || mes.querySelector('.cai-read-btn')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cai-read-btn';
+        btn.title = 'Read aloud';
+        btn.setAttribute('aria-label', 'Read aloud');
+        btn.innerHTML = '<i class="fa-solid fa-play"></i>';
+        avatar.after(btn);
+    }
+
+    function initReadAloud() {
+        if (!getSpeech()) return;
+        document.querySelectorAll('#message_template .mes, #chat .mes').forEach(addReadButton);
+        document.addEventListener('click', (e) => {
+            const mes = e.target.closest?.('.cai-read-btn')?.closest('#chat .mes');
+            if (!mes) return;
+            if (reader.mes === mes) stopReading(); else startReading(mes);
+        });
+
+        const ctx = getCtx();
+        const types = ctx?.eventTypes || ctx?.event_types || {};
+        ctx?.eventSource?.on?.(types.CHAT_CHANGED, () => {
+            stopReading();
+            document.querySelectorAll('#chat .mes').forEach(addReadButton);
+        });
+        ctx?.eventSource?.on?.(types.MESSAGE_SWIPED, (id) => {
+            if (reader.mes && Number(reader.mes.getAttribute('mesid')) === Number(id)) stopReading();
+        });
+    }
 
     /* ---------------- Chat Cleaner (bulk-delete old chat files) ----------------
        ST only deletes chats one at a time. This lists the current character's chat
@@ -809,6 +1042,7 @@
 
         createHeaderDom();
         createMergedLeftButton();
+        initReadAloud();
         createSettingsPanel();
         observeDrawers();
         observePlaceholder();
