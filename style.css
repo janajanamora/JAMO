@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.7.1 — stylesheet
+   Cai Header Bar v1.8.0 — stylesheet
    - #cai-top-header lives INSIDE #top-settings-holder (absolute, inset: 0).
      We only change the bar HEIGHT via --topBarBlockSize (ST derives #sheld /
      drawer offsets from it). We never touch `top` or safe-area insets.
@@ -533,4 +533,8 @@ body.cai-read-aloud .mes .cai-read-btn.is-reading {
 body.cai-read-aloud #chat .mes:has(.cai-read-btn:hover) .mes_buttons:not(:has(.extraMesButtons.visible)) {
     opacity: 0 !important;
     pointer-events: none !important;
+}
+
+#cai_header_bar_settings [data-read][hidden] {
+    display: none !important;
 }

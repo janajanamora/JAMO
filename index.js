@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.7.1 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.8.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -7,7 +7,7 @@
      drawers are never trapped under it.
    - "+" opens a tray showing ST's real Chat Options / Extensions triggers.
    - A c.ai-style play button under the character avatar reads the message aloud
-     with the phone's own voices (Web Speech API; no network, no API key).
+     with Gemini TTS, through TauriTavern's own routes (Google AI Studio or OpenRouter).
    - Bundled local fonts (no external font links): Open Sans (c.ai) / Fira Sans
      (Lion original).
    ========================================================================== */
@@ -21,8 +21,8 @@
         placeholderMode: 'en', // 'en' | 'zh' | 'hide'
         fontMode: 'cai', // 'cai' (Open Sans) | 'lion' (Fira Sans) | 'theme' (leave theme font alone)
         readAloud: true,
-        readVoice: 'en-US', // 'en-US' | 'en-GB' | 'voice:<voiceURI>'
-        readRate: 0.85,
+        readService: 'aistudio', // 'aistudio' | 'openrouter'
+        readModel: '3.8', // '3.8' | '3.1'
     };
     const FONT_CLASSES = {
         cai: 'cai-font-open-sans',
@@ -276,7 +276,7 @@
         document.body.classList.toggle('cai-header-active', active);
         document.body.classList.toggle('cai-merge-left-buttons', active && Boolean(settings.mergeLeftButtons));
         document.body.classList.toggle('cai-hide-placeholder', active && settings.placeholderMode === 'hide');
-        document.body.classList.toggle('cai-read-aloud', active && Boolean(settings.readAloud) && Boolean(getSpeech()));
+        document.body.classList.toggle('cai-read-aloud', active && Boolean(settings.readAloud));
         applyFontMode(settings, active);
         if (!active || !settings.readAloud) {
             stopReading();
@@ -481,19 +481,35 @@
                         <span>Read-aloud button under character avatar</span>
                     </label>
                     <div class="cai-setting-row">
-                        <label for="cai_read_voice">Reading voice (English)</label>
-                        <select id="cai_read_voice" class="text_pole"></select>
+                        <label for="cai_read_service">Read aloud through</label>
+                        <select id="cai_read_service" class="text_pole">
+                            <option value="aistudio" ${sel('readService', 'aistudio')}>Google AI Studio</option>
+                            <option value="openrouter" ${sel('readService', 'openrouter')}>OpenRouter</option>
+                        </select>
+                        <small data-read="aistudio">Uses the Google AI Studio key saved in TauriTavern's API Connections.</small>
+                    </div>
+                    <div class="cai-setting-row" data-read="openrouter">
+                        <label for="cai_openrouter_key">OpenRouter key</label>
+                        <div class="flex-container flexnowrap">
+                            <input id="cai_openrouter_key" type="password" class="text_pole flex1" autocomplete="off" placeholder="sk-or-..." />
+                            <div id="cai_openrouter_save" class="menu_button">Save</div>
+                        </div>
+                        <small>Goes straight into TauriTavern's key store (as "Custom OpenAI TTS"). This extension doesn't keep it.</small>
                     </div>
                     <div class="cai-setting-row">
-                        <label for="cai_read_rate">Reading speed</label>
-                        <select id="cai_read_rate" class="text_pole">
-                            <option value="0.5" ${sel('readRate', 0.5)}>Very slow (0.5x)</option>
-                            <option value="0.6" ${sel('readRate', 0.6)}>Slower (0.6x)</option>
-                            <option value="0.7" ${sel('readRate', 0.7)}>Slow (0.7x)</option>
-                            <option value="0.85" ${sel('readRate', 0.85)}>Relaxed (0.85x)</option>
-                            <option value="1" ${sel('readRate', 1)}>Normal</option>
-                            <option value="1.15" ${sel('readRate', 1.15)}>Fast (1.15x)</option>
+                        <label for="cai_read_model">Voice model</label>
+                        <select id="cai_read_model" class="text_pole">
+                            <option value="3.8" ${sel('readModel', '3.8')}>Gemini 3.8 (most natural)</option>
+                            <option value="3.1" ${sel('readModel', '3.1')}>Gemini 3.1 (follows acting notes)</option>
                         </select>
+                    </div>
+                    <div class="cai-setting-row">
+                        <label for="cai_gemini_voice">Voice for <b id="cai_gemini_char"></b></label>
+                        <select id="cai_gemini_voice" class="text_pole"></select>
+                    </div>
+                    <div class="cai-setting-row" data-read="3.1">
+                        <label for="cai_gemini_note">Acting note for this character</label>
+                        <textarea id="cai_gemini_note" class="text_pole" rows="2" placeholder="British accent, dry, a little smug"></textarea>
                     </div>
                     <div class="cai-setting-row">
                         <div id="cai_open_cleaner" class="menu_button menu_button_icon"><i class="fa-solid fa-broom"></i><span>Clean up chats (current character)</span></div>
@@ -516,64 +532,49 @@
         bind('#cai_placeholder_mode', 'placeholderMode', 'value', applyEnabledState);
         bind('#cai_font_mode', 'fontMode', 'value', applyEnabledState);
         bind('#cai_read_aloud', 'readAloud', 'checked', applyEnabledState);
-        bind('#cai_read_voice', 'readVoice', 'value', previewVoice);
-        bind('#cai_read_rate', 'readRate', 'value', () => {
-            getSettings().readRate = Number(getSettings().readRate) || 1;
-            previewVoice();
-        });
-        fillVoiceSelect();
-        // iOS hands out its voice list late, and not always with an event: refill on open too.
-        getSpeech()?.synth.addEventListener?.('voiceschanged', fillVoiceSelect);
-        block.querySelector('.inline-drawer-toggle').addEventListener('click', fillVoiceSelect);
+        const refreshReader = () => {
+            stopReading();
+            syncReadSettings();
+        };
+        bind('#cai_read_service', 'readService', 'value', refreshReader);
+        bind('#cai_read_model', 'readModel', 'value', refreshReader);
+        block.querySelector('#cai_openrouter_save').addEventListener('click', saveOpenRouterKey);
+        block.querySelector('#cai_gemini_voice').addEventListener('change', (e) => saveGeminiCast({ voice: e.target.value }));
+        block.querySelector('#cai_gemini_note').addEventListener('change', (e) => saveGeminiCast({ note: e.target.value.trim() }));
+        syncReadSettings();
         block.querySelector('#cai_open_cleaner').addEventListener('click', () => openCleaner());
     }
 
 
     /* ---------------- Read aloud (▶ under the character avatar) ----------------
        The button is added to ST's #message_template, so every message ST renders gets one;
-       messages already on screen are patched once. It speaks what is visible in the bubble. */
+       messages already on screen are patched once. It speaks what is visible in the bubble.
+       Requests go through TauriTavern's own routes: keys stay in TT's secret store. */
 
-    const reader = { token: 0, mes: null, utterances: [], watch: 0, gap: 0 };
-    const PAUSE_SENTENCE_MS = 220;
-    const PAUSE_PARAGRAPH_MS = 550;
-    // The Web Speech API doesn't say whether a voice is male; these are Apple's English male voices.
-    const MALE_VOICES = /^(aaron|alex|arthur|daniel|eddy|evan|fred|gordon|grandpa|lee|martin|nathan|oliver|ralph|reed|rishi|rocko|tom)\b/i;
+    const reader = { token: 0, mes: null, audio: null, audioUrl: '' };
+    const GEMINI_MODELS = { '3.8': 'gemini-3.8-flash-tts', '3.1': 'gemini-3.1-flash-tts-preview' };
+    const OPENROUTER_SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
+    const OPENROUTER_PCM_RATE = 24000;
+    const GEMINI_VOICES = {
+        male: {
+            Achird: 'friendly', Algenib: 'gravelly', Algieba: 'smooth', Alnilam: 'firm', Charon: 'informative',
+            Enceladus: 'breathy', Fenrir: 'excitable', Iapetus: 'clear', Orus: 'firm', Puck: 'upbeat',
+            Rasalgethi: 'informative', Sadachbia: 'lively', Sadaltager: 'knowledgeable', Schedar: 'even',
+            Umbriel: 'easy-going', Zubenelgenubi: 'casual',
+        },
+        female: {
+            Achernar: 'soft', Aoede: 'breezy', Autonoe: 'bright', Callirrhoe: 'easy-going', Despina: 'smooth',
+            Erinome: 'clear', Gacrux: 'mature', Kore: 'firm', Laomedeia: 'upbeat', Leda: 'youthful',
+            Pulcherrima: 'forward', Sulafat: 'warm', Vindemiatrix: 'gentle', Zephyr: 'bright',
+        },
+    };
+    const GEMINI_DEFAULT_VOICE = 'Algieba';
+    const GEMINI_CACHE_MAX = 12;
+    // 0.05 s of silence. Played inside the tap so iOS lets the same <audio> start later on.
+    const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAA' + 'A'.repeat(1067) + '==';
+    const geminiCache = new Map();
 
-    function getSpeech() {
-        const synth = window.speechSynthesis;
-        const Utterance = window.SpeechSynthesisUtterance;
-        return typeof synth?.speak === 'function' && typeof Utterance === 'function' ? { synth, Utterance } : null;
-    }
-
-    /** iOS can list the basic and the downloaded version of a voice under the same name. */
-    function voiceQuality(voice) {
-        const quality = /enhanced|premium/i.exec(voice.voiceURI)?.[0].toLowerCase();
-        return quality && !voice.name.toLowerCase().includes(quality) ? ` ★ ${quality}` : '';
-    }
-
-    function fillVoiceSelect() {
-        const select = document.getElementById('cai_read_voice');
-        const speech = getSpeech();
-        if (!select || !speech) return;
-        const current = getSettings().readVoice;
-        const options = [['en-US', 'US English'], ['en-GB', 'UK English']];
-        speech.synth.getVoices()
-            .filter((v) => /^en\b/i.test(v.lang))
-            .sort((a, b) => MALE_VOICES.test(b.name) - MALE_VOICES.test(a.name) ||
-                a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
-            .forEach((v) => options.push([
-                `voice:${v.voiceURI}`,
-                `${MALE_VOICES.test(v.name) ? '♂ ' : ''}${v.name}${voiceQuality(v)} (${v.lang})`,
-            ]));
-        if (!options.some(([value]) => value === current)) {
-            options.push([current, 'Saved voice (not loaded yet)']);
-        }
-        select.innerHTML = options
-            .map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('');
-        select.value = current;
-    }
-
-    function getReadableText(mes) {
+    function getVisibleText(mes) {
         const body = mes.querySelector('.mes_text');
         if (!body) return '';
         // innerText = only what is actually shown (skips hidden parts, keeps line breaks).
@@ -583,44 +584,77 @@
         }
         return text
             .replace(/https?:\/\/\S+/g, ' ')
-            .replace(/[*_~`#|]+/g, ' ')
-            // The system voice runs straight through dashes and ellipses; it does pause at commas.
-            .replace(/[^\S\n]*(?:—|–(?!\d)|--+)[^\S\n]*(?=[\p{L}\p{N}])/gu, ', ')
-            .replace(/(?:\.{3,}|…+)[^\S\n]*(?=\p{Ll})/gu, ', ')
-            .replace(/(?:\.{3,}|…+)/g, '. ')
+            .replace(/[*_~`#|<>]+/g, ' ')
             .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, ' ')
             .replace(/[^\S\n]+/g, ' ')
             .trim();
     }
 
-    function sentenceLang(sentence) {
-        if (/[\u3040-\u30ff]/.test(sentence)) return 'ja-JP';
-        const han = (sentence.match(/\p{Script=Han}/gu) || []).length;
-        const latin = (sentence.match(/\p{Script=Latin}/gu) || []).length;
-        return han && han * 3 > latin ? 'zh-CN' : 'en';
-    }
-
-    /** One entry per sentence: its language and the pause to leave after it. */
-    function splitForReading(text) {
-        const segmenter = typeof Intl?.Segmenter === 'function'
-            ? new Intl.Segmenter('en', { granularity: 'sentence' })
-            : null;
-        const chunks = [];
-        for (const line of text.split(/\n+/)) {
-            const sentences = segmenter
-                ? Array.from(segmenter.segment(line), (s) => s.segment)
-                : line.match(/[^.!?。！？]+[.!?。！？]*["'”’)]*\s*/g) || [line];
-            const before = chunks.length;
-            for (const sentence of sentences) {
-                if (!/[\p{L}\p{N}]/u.test(sentence)) continue;
-                chunks.push({ lang: sentenceLang(sentence), text: sentence.trim(), pause: PAUSE_SENTENCE_MS });
-            }
-            if (chunks.length > before) chunks[chunks.length - 1].pause = PAUSE_PARAGRAPH_MS;
+    /** Character key of a message (or of the open chat): avatar file, else name. */
+    function castKey(mes) {
+        const ctx = getCtx();
+        if (!ctx) return '';
+        if (mes && ctx.groupId) {
+            const name = mes.getAttribute('ch_name') || '';
+            return ctx.characters?.find((c) => c.name === name)?.avatar || name;
         }
-        return chunks;
+        const ch = ctx.characters?.[ctx.characterId];
+        return ch?.avatar || ch?.name || '';
     }
 
-    function setReadingMes(mes) {
+    function getGeminiCast(key) {
+        const cast = getSettings().geminiCast?.[key];
+        return { voice: cast?.voice || GEMINI_DEFAULT_VOICE, note: cast?.note || '' };
+    }
+
+    function saveGeminiCast(patch) {
+        const key = castKey();
+        if (!key) return;
+        const settings = getSettings();
+        settings.geminiCast = { ...settings.geminiCast, [key]: { ...getGeminiCast(key), ...patch } };
+        saveSettings();
+        stopReading();
+    }
+
+    function syncReadSettings() {
+        const root = document.getElementById('cai_header_bar_settings');
+        if (!root) return;
+        const { readService, readModel } = getSettings();
+        root.querySelectorAll('[data-read]').forEach((row) => {
+            row.hidden = ![readService, readModel].includes(row.getAttribute('data-read'));
+        });
+        const key = castKey();
+        const cast = getGeminiCast(key);
+        const select = root.querySelector('#cai_gemini_voice');
+        const group = (label, mark, voices) => `<optgroup label="${label}">${Object.entries(voices)
+            .map(([name, tone]) => `<option value="${name}">${mark} ${name} (${tone})</option>`).join('')}</optgroup>`;
+        select.innerHTML = group('Male', '♂', GEMINI_VOICES.male) + group('Female', '♀', GEMINI_VOICES.female);
+        select.value = cast.voice;
+        const note = root.querySelector('#cai_gemini_note');
+        note.value = cast.note;
+        select.disabled = note.disabled = !key;
+        root.querySelector('#cai_gemini_char').textContent = key ? resolveIdentity().name : '(open a character first)';
+    }
+
+    async function saveOpenRouterKey() {
+        const input = document.getElementById('cai_openrouter_key');
+        const value = input.value.trim();
+        if (!value) return;
+        try {
+            const response = await fetch('/api/secrets/write', {
+                method: 'POST',
+                headers: getCtx().getRequestHeaders(),
+                body: JSON.stringify({ key: 'api_key_custom_openai_tts', value, label: 'OpenRouter (read aloud)' }),
+            });
+            if (!response.ok) throw new Error(String(response.status));
+            input.value = '';
+            window.toastr?.success?.('OpenRouter key saved in TauriTavern.');
+        } catch (error) {
+            window.toastr?.error?.(`Could not save the key: ${error.message}`);
+        }
+    }
+
+    function setReadingMes(mes, loading = false) {
         const paint = (target, on) => {
             const btn = target?.querySelector('.cai-read-btn');
             if (!btn) return;
@@ -629,107 +663,144 @@
             btn.setAttribute('aria-label', btn.title);
             const icon = btn.querySelector('i');
             icon.classList.toggle('fa-play', !on);
-            icon.classList.toggle('fa-stop', on);
+            icon.classList.toggle('fa-stop', on && !loading);
+            icon.classList.toggle('fa-spinner', on && loading);
+            icon.classList.toggle('fa-spin', on && loading);
         };
         paint(reader.mes, false);
         reader.mes = mes;
         paint(mes, true);
     }
 
+    function stopAudio() {
+        const audio = reader.audio;
+        if (!audio) return;
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+        if (reader.audioUrl) URL.revokeObjectURL(reader.audioUrl);
+        reader.audioUrl = '';
+    }
+
     function stopReading() {
         if (!reader.mes) return;
         reader.token += 1;
-        clearInterval(reader.watch);
-        clearTimeout(reader.gap);
-        reader.gap = 0;
-        reader.utterances = [];
         setReadingMes(null);
-        getSpeech()?.synth.cancel();
+        stopAudio();
     }
 
-    function makeUtterance({ synth, Utterance }, chunk) {
-        const { readVoice, readRate } = getSettings();
-        const u = new Utterance(chunk.text);
-        u.rate = readRate;
-        u.lang = chunk.lang;
-        if (chunk.lang === 'en') {
-            const picked = synth.getVoices().find((v) => `voice:${v.voiceURI}` === readVoice);
-            if (picked) u.voice = picked;
-            u.lang = picked?.lang || (readVoice === 'en-GB' ? 'en-GB' : 'en-US');
+    /** Must run inside the tap: iOS then lets the same <audio> start after the request. */
+    function unlockAudio() {
+        reader.audio ??= new Audio();
+        reader.audio.src = SILENT_WAV;
+        reader.audio.play().catch(() => {});
+    }
+
+    function wavFromPcm(pcm, rate) {
+        const header = new DataView(new ArrayBuffer(44));
+        const ascii = (offset, text) => [...text].forEach((c, i) => header.setUint8(offset + i, c.charCodeAt(0)));
+        ascii(0, 'RIFF');
+        header.setUint32(4, 36 + pcm.byteLength, true);
+        ascii(8, 'WAVEfmt ');
+        header.setUint32(16, 16, true);
+        header.setUint16(20, 1, true); // PCM
+        header.setUint16(22, 1, true); // mono
+        header.setUint32(24, rate, true);
+        header.setUint32(28, rate * 2, true);
+        header.setUint16(32, 2, true);
+        header.setUint16(34, 16, true);
+        ascii(36, 'data');
+        header.setUint32(40, pcm.byteLength, true);
+        return new Blob([header, pcm], { type: 'audio/wav' });
+    }
+
+    function describeError(status, raw) {
+        let message = raw;
+        try {
+            const { error } = JSON.parse(raw);
+            message = typeof error === 'string' ? error : error?.message || raw;
+        } catch { /* plain text */ }
+        if (status === 429) return 'request limit reached. Try again later, or switch service in Cai Header Bar settings.';
+        if (status === 401 || /API key is required|API key not valid/i.test(message)) {
+            return 'missing or invalid API key for the selected service.';
         }
-        return u;
+        if (status === 402) return 'out of OpenRouter credits.';
+        return String(message || `HTTP ${status}`).slice(0, 200);
     }
 
-    /** Says a short line whenever the voice or speed setting changes. */
-    function previewVoice() {
-        const speech = getSpeech();
-        if (!speech) return;
-        stopReading();
-        speech.synth.cancel();
-        reader.preview = makeUtterance(speech, { lang: 'en', text: 'Hey. This is how I sound.' });
-        setTimeout(() => speech.synth.speak(reader.preview), 80);
+    async function requestSpeech({ service, model, voice, text }) {
+        const viaOpenRouter = service === 'openrouter';
+        const response = await fetch(viaOpenRouter ? '/api/openai/custom/generate-voice' : '/api/google/generate-native-tts', {
+            method: 'POST',
+            headers: getCtx().getRequestHeaders(),
+            body: JSON.stringify(viaOpenRouter
+                // Gemini on OpenRouter only returns raw PCM.
+                ? { provider_endpoint: OPENROUTER_SPEECH_URL, model: `google/${model}`, voice, input: text, response_format: 'pcm', speed: 1 }
+                : { api: 'makersuite', model, voice, text }),
+        });
+        if (!response.ok) throw new Error(describeError(response.status, await response.text()));
+
+        const data = await response.arrayBuffer();
+        if (data.byteLength < 100) throw new Error('empty audio returned.');
+        const isWav = new TextDecoder('latin1').decode(data.slice(0, 4)) === 'RIFF';
+        if (isWav) return new Blob([data], { type: 'audio/wav' });
+        const rate = Number(/rate=(\d+)/.exec(response.headers.get('content-type') || '')?.[1]);
+        return wavFromPcm(data, rate || OPENROUTER_PCM_RATE);
     }
 
-    function startReading(mes) {
-        const speech = getSpeech();
-        if (!speech) return;
-        const chunks = splitForReading(getReadableText(mes));
-        if (!chunks.length) {
+    /** Repeats and taps during loading share one request: every request costs quota or money. */
+    function getSpeechAudio(request) {
+        const key = JSON.stringify(request);
+        let audio = geminiCache.get(key);
+        geminiCache.delete(key);
+        if (!audio) {
+            audio = requestSpeech(request);
+            audio.catch(() => geminiCache.delete(key));
+        }
+        geminiCache.set(key, audio);
+        if (geminiCache.size > GEMINI_CACHE_MAX) geminiCache.delete(geminiCache.keys().next().value);
+        return audio;
+    }
+
+    async function startReading(mes) {
+        const text = getVisibleText(mes);
+        if (!/[\p{L}\p{N}]/u.test(text)) {
             window.toastr?.info?.('Nothing to read in this message.');
             return;
         }
-
-        const { synth } = speech;
-        const wasBusy = synth.speaking || synth.pending;
         stopReading();
-        if (wasBusy) synth.cancel();
-
+        unlockAudio();
         const token = reader.token;
-        let started = false;
+        setReadingMes(mes, true);
 
-        // Kept on `reader`: WebKit drops the end event of utterances nobody references.
-        reader.utterances = chunks.map((chunk, i) => {
-            const u = makeUtterance(speech, chunk);
-            u.onstart = () => { started = true; };
-            u.onend = () => {
-                if (token !== reader.token) return;
-                if (i === chunks.length - 1) {
-                    stopReading();
-                    return;
-                }
-                reader.gap = setTimeout(() => {
-                    reader.gap = 0;
-                    if (token === reader.token) synth.speak(reader.utterances[i + 1]);
-                }, chunk.pause);
-            };
-            u.onerror = (e) => {
-                if (token !== reader.token) return;
-                stopReading();
-                if (!['canceled', 'interrupted'].includes(e.error)) {
-                    window.toastr?.warning?.(`Read aloud failed: ${e.error || 'unknown error'}`);
-                }
-            };
-            return u;
-        });
-        setReadingMes(mes);
-
-        const speakAll = () => {
+        const { readService: service, readModel } = getSettings();
+        const { voice, note } = getGeminiCast(castKey(mes));
+        // 3.8 reads its input word for word, so notes may only go to 3.1.
+        const prompt = readModel === '3.1'
+            ? `Read the transcript aloud. Style: ${note || 'natural, conversational'}.\n\n#### TRANSCRIPT\n${text}`
+            : text;
+        try {
+            const blob = await getSpeechAudio({ service, model: GEMINI_MODELS[readModel], voice, text: prompt });
             if (token !== reader.token) return;
-            if (synth.paused) synth.resume();
-            synth.speak(reader.utterances[0]);
-
-            // ST itself cancels speech in places, and iOS can swallow end events: never leave
-            // the button stuck on "stop".
-            let idle = 0;
-            reader.watch = setInterval(() => {
-                idle = synth.speaking || synth.pending || reader.gap ? 0 : idle + 1;
-                if (idle < 3 && mes.isConnected) return;
+            if (!mes.isConnected) {
                 stopReading();
-                if (!started) window.toastr?.warning?.('Read aloud: the system voice did not start.');
-            }, 700);
-        };
-        // The first speak() must run inside the tap (iOS). After a cancel(), WebKit needs a beat.
-        if (wasBusy) setTimeout(speakAll, 80); else speakAll();
+                return;
+            }
+            const audio = reader.audio;
+            const url = URL.createObjectURL(blob);
+            reader.audioUrl = url;
+            audio.src = url;
+            audio.onended = () => {
+                if (audio.ended && reader.audioUrl === url) stopReading();
+            };
+            await audio.play();
+            if (token === reader.token) setReadingMes(mes);
+        } catch (error) {
+            if (token !== reader.token) return;
+            console.error('[Cai Header Bar] read aloud failed', error);
+            stopReading();
+            window.toastr?.warning?.(`Read aloud: ${error.message}`);
+        }
     }
 
     function addReadButton(mes) {
@@ -745,7 +816,6 @@
     }
 
     function initReadAloud() {
-        if (!getSpeech()) return;
         document.querySelectorAll('#message_template .mes, #chat .mes').forEach(addReadButton);
         document.addEventListener('click', (e) => {
             const mes = e.target.closest?.('.cai-read-btn')?.closest('#chat .mes');
@@ -757,6 +827,7 @@
         const types = ctx?.eventTypes || ctx?.event_types || {};
         ctx?.eventSource?.on?.(types.CHAT_CHANGED, () => {
             stopReading();
+            syncReadSettings();
             document.querySelectorAll('#chat .mes').forEach(addReadButton);
         });
         ctx?.eventSource?.on?.(types.MESSAGE_SWIPED, (id) => {
