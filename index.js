@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.7.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.7.1 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -22,7 +22,7 @@
         fontMode: 'cai', // 'cai' (Open Sans) | 'lion' (Fira Sans) | 'theme' (leave theme font alone)
         readAloud: true,
         readVoice: 'en-US', // 'en-US' | 'en-GB' | 'voice:<voiceURI>'
-        readRate: 1,
+        readRate: 0.85,
     };
     const FONT_CLASSES = {
         cai: 'cai-font-open-sans',
@@ -487,6 +487,8 @@
                     <div class="cai-setting-row">
                         <label for="cai_read_rate">Reading speed</label>
                         <select id="cai_read_rate" class="text_pole">
+                            <option value="0.5" ${sel('readRate', 0.5)}>Very slow (0.5x)</option>
+                            <option value="0.6" ${sel('readRate', 0.6)}>Slower (0.6x)</option>
                             <option value="0.7" ${sel('readRate', 0.7)}>Slow (0.7x)</option>
                             <option value="0.85" ${sel('readRate', 0.85)}>Relaxed (0.85x)</option>
                             <option value="1" ${sel('readRate', 1)}>Normal</option>
@@ -514,10 +516,10 @@
         bind('#cai_placeholder_mode', 'placeholderMode', 'value', applyEnabledState);
         bind('#cai_font_mode', 'fontMode', 'value', applyEnabledState);
         bind('#cai_read_aloud', 'readAloud', 'checked', applyEnabledState);
-        bind('#cai_read_voice', 'readVoice', 'value', stopReading);
+        bind('#cai_read_voice', 'readVoice', 'value', previewVoice);
         bind('#cai_read_rate', 'readRate', 'value', () => {
             getSettings().readRate = Number(getSettings().readRate) || 1;
-            stopReading();
+            previewVoice();
         });
         fillVoiceSelect();
         // iOS hands out its voice list late, and not always with an event: refill on open too.
@@ -531,12 +533,22 @@
        The button is added to ST's #message_template, so every message ST renders gets one;
        messages already on screen are patched once. It speaks what is visible in the bubble. */
 
-    const reader = { token: 0, mes: null, utterances: [], watch: 0 };
+    const reader = { token: 0, mes: null, utterances: [], watch: 0, gap: 0 };
+    const PAUSE_SENTENCE_MS = 220;
+    const PAUSE_PARAGRAPH_MS = 550;
+    // The Web Speech API doesn't say whether a voice is male; these are Apple's English male voices.
+    const MALE_VOICES = /^(aaron|alex|arthur|daniel|eddy|evan|fred|gordon|grandpa|lee|martin|nathan|oliver|ralph|reed|rishi|rocko|tom)\b/i;
 
     function getSpeech() {
         const synth = window.speechSynthesis;
         const Utterance = window.SpeechSynthesisUtterance;
         return typeof synth?.speak === 'function' && typeof Utterance === 'function' ? { synth, Utterance } : null;
+    }
+
+    /** iOS can list the basic and the downloaded version of a voice under the same name. */
+    function voiceQuality(voice) {
+        const quality = /enhanced|premium/i.exec(voice.voiceURI)?.[0].toLowerCase();
+        return quality && !voice.name.toLowerCase().includes(quality) ? ` ★ ${quality}` : '';
     }
 
     function fillVoiceSelect() {
@@ -547,8 +559,12 @@
         const options = [['en-US', 'US English'], ['en-GB', 'UK English']];
         speech.synth.getVoices()
             .filter((v) => /^en\b/i.test(v.lang))
-            .sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
-            .forEach((v) => options.push([`voice:${v.voiceURI}`, `${v.name} (${v.lang})`]));
+            .sort((a, b) => MALE_VOICES.test(b.name) - MALE_VOICES.test(a.name) ||
+                a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
+            .forEach((v) => options.push([
+                `voice:${v.voiceURI}`,
+                `${MALE_VOICES.test(v.name) ? '♂ ' : ''}${v.name}${voiceQuality(v)} (${v.lang})`,
+            ]));
         if (!options.some(([value]) => value === current)) {
             options.push([current, 'Saved voice (not loaded yet)']);
         }
@@ -568,6 +584,10 @@
         return text
             .replace(/https?:\/\/\S+/g, ' ')
             .replace(/[*_~`#|]+/g, ' ')
+            // The system voice runs straight through dashes and ellipses; it does pause at commas.
+            .replace(/[^\S\n]*(?:—|–(?!\d)|--+)[^\S\n]*(?=[\p{L}\p{N}])/gu, ', ')
+            .replace(/(?:\.{3,}|…+)[^\S\n]*(?=\p{Ll})/gu, ', ')
+            .replace(/(?:\.{3,}|…+)/g, '. ')
             .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, ' ')
             .replace(/[^\S\n]+/g, ' ')
             .trim();
@@ -580,7 +600,7 @@
         return han && han * 3 > latin ? 'zh-CN' : 'en';
     }
 
-    /** Splits into sentence groups of ~240 characters, one language each. */
+    /** One entry per sentence: its language and the pause to leave after it. */
     function splitForReading(text) {
         const segmenter = typeof Intl?.Segmenter === 'function'
             ? new Intl.Segmenter('en', { granularity: 'sentence' })
@@ -589,18 +609,13 @@
         for (const line of text.split(/\n+/)) {
             const sentences = segmenter
                 ? Array.from(segmenter.segment(line), (s) => s.segment)
-                : line.match(/[^.!?。！？…]+[.!?。！？…]*["'”’)]*\s*/g) || [line];
-            let current = null;
+                : line.match(/[^.!?。！？]+[.!?。！？]*["'”’)]*\s*/g) || [line];
+            const before = chunks.length;
             for (const sentence of sentences) {
                 if (!/[\p{L}\p{N}]/u.test(sentence)) continue;
-                const lang = sentenceLang(sentence);
-                if (current && current.lang === lang && current.text.length + sentence.length <= 240) {
-                    current.text += sentence;
-                } else {
-                    current = { lang, text: sentence };
-                    chunks.push(current);
-                }
+                chunks.push({ lang: sentenceLang(sentence), text: sentence.trim(), pause: PAUSE_SENTENCE_MS });
             }
+            if (chunks.length > before) chunks[chunks.length - 1].pause = PAUSE_PARAGRAPH_MS;
         }
         return chunks;
     }
@@ -625,9 +640,34 @@
         if (!reader.mes) return;
         reader.token += 1;
         clearInterval(reader.watch);
+        clearTimeout(reader.gap);
+        reader.gap = 0;
         reader.utterances = [];
         setReadingMes(null);
         getSpeech()?.synth.cancel();
+    }
+
+    function makeUtterance({ synth, Utterance }, chunk) {
+        const { readVoice, readRate } = getSettings();
+        const u = new Utterance(chunk.text);
+        u.rate = readRate;
+        u.lang = chunk.lang;
+        if (chunk.lang === 'en') {
+            const picked = synth.getVoices().find((v) => `voice:${v.voiceURI}` === readVoice);
+            if (picked) u.voice = picked;
+            u.lang = picked?.lang || (readVoice === 'en-GB' ? 'en-GB' : 'en-US');
+        }
+        return u;
+    }
+
+    /** Says a short line whenever the voice or speed setting changes. */
+    function previewVoice() {
+        const speech = getSpeech();
+        if (!speech) return;
+        stopReading();
+        speech.synth.cancel();
+        reader.preview = makeUtterance(speech, { lang: 'en', text: 'Hey. This is how I sound.' });
+        setTimeout(() => speech.synth.speak(reader.preview), 80);
     }
 
     function startReading(mes) {
@@ -639,28 +679,28 @@
             return;
         }
 
-        const { synth, Utterance } = speech;
-        const settings = getSettings();
+        const { synth } = speech;
         const wasBusy = synth.speaking || synth.pending;
         stopReading();
         if (wasBusy) synth.cancel();
 
         const token = reader.token;
-        const picked = String(settings.readVoice).startsWith('voice:')
-            ? synth.getVoices().find((v) => `voice:${v.voiceURI}` === settings.readVoice)
-            : null;
-        const englishLang = picked?.lang || (settings.readVoice === 'en-GB' ? 'en-GB' : 'en-US');
         let started = false;
 
         // Kept on `reader`: WebKit drops the end event of utterances nobody references.
         reader.utterances = chunks.map((chunk, i) => {
-            const u = new Utterance(chunk.text);
-            u.lang = chunk.lang === 'en' ? englishLang : chunk.lang;
-            if (chunk.lang === 'en' && picked) u.voice = picked;
-            u.rate = settings.readRate;
+            const u = makeUtterance(speech, chunk);
             u.onstart = () => { started = true; };
             u.onend = () => {
-                if (token === reader.token && i === chunks.length - 1) stopReading();
+                if (token !== reader.token) return;
+                if (i === chunks.length - 1) {
+                    stopReading();
+                    return;
+                }
+                reader.gap = setTimeout(() => {
+                    reader.gap = 0;
+                    if (token === reader.token) synth.speak(reader.utterances[i + 1]);
+                }, chunk.pause);
             };
             u.onerror = (e) => {
                 if (token !== reader.token) return;
@@ -676,13 +716,13 @@
         const speakAll = () => {
             if (token !== reader.token) return;
             if (synth.paused) synth.resume();
-            reader.utterances.forEach((u) => synth.speak(u));
+            synth.speak(reader.utterances[0]);
 
             // ST itself cancels speech in places, and iOS can swallow end events: never leave
             // the button stuck on "stop".
             let idle = 0;
             reader.watch = setInterval(() => {
-                idle = synth.speaking || synth.pending ? 0 : idle + 1;
+                idle = synth.speaking || synth.pending || reader.gap ? 0 : idle + 1;
                 if (idle < 3 && mes.isConnected) return;
                 stopReading();
                 if (!started) window.toastr?.warning?.('Read aloud: the system voice did not start.');
