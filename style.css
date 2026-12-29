@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.9.0 — stylesheet
+   Cai Header Bar v1.10.0 — stylesheet
    - #cai-top-header lives INSIDE #top-settings-holder (absolute, inset: 0).
      We only change the bar HEIGHT via --topBarBlockSize (ST derives #sheld /
      drawer offsets from it). We never touch `top` or safe-area insets.
@@ -536,5 +536,44 @@ body.cai-read-aloud #chat .mes:has(.cai-read-btn:hover) .mes_buttons:not(:has(.e
 }
 
 #cai_header_bar_settings [data-read][hidden] {
+    display: none !important;
+}
+
+/* ---------------- Listening mode: newest reply stays blurred until tapped ---------------- */
+#chat .mes.cai-veiled .mes_text {
+    position: relative;
+    overflow: hidden;
+    min-width: 128px;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+#chat .mes.cai-veiled .mes_text > * {
+    -webkit-filter: blur(7px) !important;
+    filter: blur(7px) !important;
+    opacity: 0.75;
+    pointer-events: none;
+}
+
+#chat .mes.cai-veiled .mes_text::after {
+    content: '🎧 Tap to show';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: rgba(20, 21, 23, 0.72);
+    color: #ebecf1;
+    font-size: 12.5px;
+    line-height: 1.4;
+    font-style: normal;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+#chat .mes.cai-veiled .mes_reasoning_details,
+#chat .mes:is(.cai-veiled, .cai-just-revealed) .mes_buttons:not(:has(.extraMesButtons.visible)) {
     display: none !important;
 }

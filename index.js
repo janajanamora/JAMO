@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.9.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.10.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -21,6 +21,7 @@
         placeholderMode: 'en', // 'en' | 'zh' | 'hide'
         fontMode: 'cai', // 'cai' (Open Sans) | 'lion' (Fira Sans) | 'theme' (leave theme font alone)
         readAloud: true,
+        listenFirst: false, // blur new replies until tapped
         readService: 'aistudio', // 'aistudio' | 'openrouter'
         readModel: '3.8', // '3.8' | '3.1'
     };
@@ -281,6 +282,7 @@
         if (!active || !settings.readAloud) {
             stopReading();
         }
+        updateVeil();
 
         if (!active) {
             setMenuOpen(false);
@@ -480,6 +482,10 @@
                         <input id="cai_read_aloud" type="checkbox" ${settings.readAloud ? 'checked' : ''} />
                         <span>Read-aloud button under character avatar</span>
                     </label>
+                    <label class="checkbox_label" for="cai_listen_first">
+                        <input id="cai_listen_first" type="checkbox" ${settings.listenFirst ? 'checked' : ''} />
+                        <span>Listening mode: blur new replies until tapped</span>
+                    </label>
                     <div class="cai-setting-row">
                         <label for="cai_read_service">Read aloud through</label>
                         <select id="cai_read_service" class="text_pole">
@@ -532,6 +538,7 @@
         bind('#cai_placeholder_mode', 'placeholderMode', 'value', applyEnabledState);
         bind('#cai_font_mode', 'fontMode', 'value', applyEnabledState);
         bind('#cai_read_aloud', 'readAloud', 'checked', applyEnabledState);
+        block.querySelector('#cai_listen_first').addEventListener('change', (e) => setListenFirst(e.target.checked));
         const refreshReader = () => {
             stopReading();
             syncReadSettings();
@@ -930,6 +937,81 @@
         });
     }
 
+    /* ---------------- Listening mode ----------------
+       The newest reply stays blurred until its bubble is tapped, so it can be heard before it
+       is read. Only replies that arrive while the chat is open are blurred. */
+
+    const seenSwipes = new WeakMap(); // message object → Set of swipe ids already shown
+    let seenChatId = null;
+
+    function markSeen(message) {
+        if (!message) return;
+        if (!seenSwipes.has(message)) seenSwipes.set(message, new Set());
+        seenSwipes.get(message).add(message.swipe_id ?? 0);
+    }
+
+    function markChatSeen() {
+        const ctx = getCtx();
+        ctx?.chat?.forEach(markSeen);
+        seenChatId = ctx?.chatId ?? null;
+        updateVeil();
+    }
+
+    function updateVeil() {
+        const ctx = getCtx();
+        const settings = getSettings();
+        const all = document.querySelectorAll('#chat .mes');
+        const last = all[all.length - 1];
+        const index = Number(last?.getAttribute('mesid'));
+        const message = ctx?.chat?.[index];
+        const veiled = settings.enabled && settings.listenFirst &&
+            message && !message.is_user && index === ctx.chat.length - 1 &&
+            ctx.chatId === seenChatId && // else: a chat is still being opened
+            !seenSwipes.get(message)?.has(message.swipe_id ?? 0);
+        document.querySelectorAll('#chat .mes.cai-veiled').forEach((mes) => {
+            if (mes !== last || !veiled) mes.classList.remove('cai-veiled');
+        });
+        if (veiled) last.classList.add('cai-veiled');
+    }
+
+    function setListenFirst(on) {
+        getSettings().listenFirst = Boolean(on);
+        saveSettings();
+        // What is on screen has been read already; start with the next reply.
+        markChatSeen();
+        const checkbox = document.getElementById('cai_listen_first');
+        if (checkbox) checkbox.checked = Boolean(on);
+        syncListenMenuItem();
+    }
+
+    function syncListenMenuItem() {
+        const label = document.querySelector('#cai_listen_item span');
+        if (label) label.textContent = `Listening mode: ${getSettings().listenFirst ? 'on' : 'off'}`;
+    }
+
+    function initListenFirst() {
+        const chat = document.getElementById('chat');
+        // Mutation callbacks run before the next paint: the text never flashes.
+        if (chat) new MutationObserver(updateVeil).observe(chat, { childList: true });
+
+        document.addEventListener('click', (e) => {
+            document.querySelectorAll('.cai-just-revealed').forEach((mes) => mes.classList.remove('cai-just-revealed'));
+            const mes = e.target.closest?.('.mes_text')?.closest('#chat .mes.cai-veiled');
+            if (!mes) return;
+            e.preventDefault();
+            e.stopPropagation();
+            markSeen(getCtx()?.chat?.[Number(mes.getAttribute('mesid'))]);
+            mes.classList.add('cai-just-revealed');
+            updateVeil();
+        }, true);
+
+        const ctx = getCtx();
+        const types = ctx?.eventTypes || ctx?.event_types || {};
+        ctx?.eventSource?.on?.(types.CHAT_CHANGED, markChatSeen);
+        ctx?.eventSource?.on?.(types.MESSAGE_SWIPED, updateVeil);
+        markChatSeen();
+    }
+
     /* ---------------- Chat Cleaner (bulk-delete old chat files) ----------------
        ST only deletes chats one at a time. This lists the current character's chat
        files with size / message count / date and deletes the ticked ones through
@@ -1172,20 +1254,25 @@
         document.body.classList.remove('cai-cleaner-open');
     }
 
-    function addCleanerMenuItem(attempt = 0) {
-        if (document.getElementById('cai_chat_cleaner_item')) return;
+    function addMenuItems(attempt = 0) {
         const menu = document.getElementById('extensionsMenu');
         if (!menu) {
-            if (attempt < 40) setTimeout(() => addCleanerMenuItem(attempt + 1), 500);
+            if (attempt < 40) setTimeout(() => addMenuItems(attempt + 1), 500);
             return;
         }
-        const item = document.createElement('div');
-        item.id = 'cai_chat_cleaner_item';
-        item.className = 'list-group-item flex-container flexGap5 interactable';
-        item.tabIndex = 0;
-        item.innerHTML = '<div class="fa-solid fa-broom extensionsMenuExtensionButton"></div><span>Clean up chats</span>';
-        item.addEventListener('click', () => openCleaner());
-        menu.appendChild(item);
+        const add = (id, icon, label, onClick) => {
+            if (document.getElementById(id)) return;
+            const item = document.createElement('div');
+            item.id = id;
+            item.className = 'list-group-item flex-container flexGap5 interactable';
+            item.tabIndex = 0;
+            item.innerHTML = `<div class="fa-solid ${icon} extensionsMenuExtensionButton"></div><span>${label}</span>`;
+            item.addEventListener('click', onClick);
+            menu.appendChild(item);
+        };
+        add('cai_listen_item', 'fa-headphones', 'Listening mode', () => setListenFirst(!getSettings().listenFirst));
+        add('cai_chat_cleaner_item', 'fa-broom', 'Clean up chats', () => openCleaner());
+        syncListenMenuItem();
     }
 
     function registerQuickToggleCommand() {
@@ -1249,12 +1336,13 @@
         createHeaderDom();
         createMergedLeftButton();
         initReadAloud();
+        initListenFirst();
         createSettingsPanel();
         observeDrawers();
         observePlaceholder();
         bindEvents();
         registerQuickToggleCommand();
-        addCleanerMenuItem();
+        addMenuItems();
         applyEnabledState();
 
         setTimeout(updateHeader, 450);
