@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.12.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.13.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -601,6 +601,7 @@
     // 0.05 s of silence. Played inside the tap so iOS lets the same <audio> start later on.
     const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAA' + 'A'.repeat(1067) + '==';
     const geminiCache = new Map();
+    const heardClips = new WeakMap(); // message element → { blob, text } last played
 
     function getVisibleText(mes) {
         const body = mes.querySelector('.mes_text');
@@ -898,18 +899,22 @@
         });
     }
 
+    async function uploadFile(name, blob) {
+        const response = await fetch('/api/files/upload', {
+            method: 'POST',
+            headers: getCtx().getRequestHeaders(),
+            body: JSON.stringify({ name, data: await toBase64(blob) }),
+        });
+        if (!response.ok) throw new Error(`could not save the file (${response.status})`);
+    }
+
     async function saveClip(owner, key, blob) {
         try {
             const kept = getClips(owner).filter((c) => c.key !== key).slice(0, CLIPS_PER_CHARACTER - 1);
             const slot = Array.from({ length: CLIPS_PER_CHARACTER }, (_, i) => i + 1).find((n) => !kept.some((c) => c.slot === n));
             const check = fingerprint(new Uint8Array(await blob.arrayBuffer()));
             setClips(owner, kept); // the old clip in this slot is gone from here on
-            const response = await fetch('/api/files/upload', {
-                method: 'POST',
-                headers: getCtx().getRequestHeaders(),
-                body: JSON.stringify({ name: clipFile(owner, slot), data: await toBase64(blob) }),
-            });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            await uploadFile(clipFile(owner, slot), blob);
             setClips(owner, [{ key, slot, check }, ...getClips(owner)]);
         } catch (error) {
             console.warn('[Cai Header Bar] could not save the clip', error);
@@ -958,18 +963,21 @@
     }
 
     async function startReading(mes) {
+        const text = getVisibleText(mes);
         const voiceReady = requestVoice(mes);
         if (!voiceReady) {
             window.toastr?.info?.('Nothing to read in this message.');
             return;
         }
         stopReading();
+        stopFavourite();
         unlockAudio();
         const token = reader.token;
         setReadingMes(mes, true);
         mes.querySelector('.cai-read-btn')?.classList.remove('is-ready');
         try {
             const blob = await voiceReady;
+            heardClips.set(mes, { blob, text });
             if (token !== reader.token) return;
             if (!mes.isConnected) {
                 stopReading();
@@ -1020,7 +1028,7 @@
             btn.classList.remove('is-preparing');
         }
         if (!mes.isConnected || message.swipe_id !== swipe || reader.mes === mes) return;
-        if (mode === 'play' && !reader.mes && !document.hidden) startReading(mes);
+        if (mode === 'play' && !reader.mes && !favs.playing && !document.hidden) startReading(mes);
         else btn.classList.add('is-ready');
     }
 
@@ -1044,7 +1052,301 @@
         });
     }
 
+    /* ---------------- Favourite voices ----------------
+       ♥ in the message toolbar keeps a clip for good, as a small MP3 in user/files (about
+       0.5 MB a minute). The list itself is one JSON file next to them, so everything travels
+       with TT's export and sync, and settings.json stays small. */
+
+    const FAVOURITES_FILE = 'cai-favourites.json';
+    const favs = { items: null, playing: null, token: 0, filter: '', armed: null, writes: Promise.resolve() };
+
+    async function readFavourites() {
+        const response = await fetch(`/user/files/${FAVOURITES_FILE}`, { cache: 'no-store' });
+        if (response.status === 404) return (favs.items = []);
+        // Anything else that goes wrong must not look like an empty list: it would be saved over.
+        if (!response.ok) throw new Error(`could not read the list (${response.status})`);
+        const items = JSON.parse(await response.text());
+        if (!Array.isArray(items)) throw new Error('the list file is damaged');
+        return (favs.items = items);
+    }
+
+    /** Applies a change to the latest list on disk, one change at a time. */
+    function changeFavourites(change) {
+        const write = favs.writes.then(async () => {
+            const items = change(await readFavourites());
+            await uploadFile(FAVOURITES_FILE, new Blob([JSON.stringify(items)], { type: 'application/json' }));
+            favs.items = items;
+        });
+        favs.writes = write.catch(() => {});
+        return write;
+    }
+
+    function parseWav(buffer) {
+        const view = new DataView(buffer);
+        const tag = (offset) => String.fromCharCode(...new Uint8Array(buffer, offset, 4));
+        if (buffer.byteLength < 44 || tag(0) !== 'RIFF') return null;
+        let rate = 0;
+        for (let offset = 12; offset + 8 <= buffer.byteLength;) {
+            const id = tag(offset);
+            const size = view.getUint32(offset + 4, true);
+            const start = offset + 8;
+            if (id === 'fmt ') {
+                const pcm16Mono = view.getUint16(start, true) === 1 && view.getUint16(start + 2, true) === 1 &&
+                    view.getUint16(start + 14, true) === 16;
+                if (!pcm16Mono) return null;
+                rate = view.getUint32(start + 4, true);
+            } else if (id === 'data' && rate) {
+                const length = Math.min(size, buffer.byteLength - start) >> 1;
+                return { rate, samples: new Int16Array(buffer.slice(start, start + length * 2)) };
+            }
+            offset = start + size + (size % 2);
+        }
+        return null;
+    }
+
+    async function toMp3(blob) {
+        const wav = parseWav(await blob.arrayBuffer());
+        if (!wav) return { blob, extension: 'wav', seconds: 0 };
+        const { Mp3Encoder } = await import(new URL('./lib/lamejs.js', import.meta.url).href);
+        const encoder = new Mp3Encoder(1, wav.rate, 64);
+        const parts = [];
+        const frame = 1152;
+        for (let i = 0; i < wav.samples.length; i += frame) {
+            parts.push(encoder.encodeBuffer(wav.samples.subarray(i, i + frame)));
+            // Breathe now and then: the page stays responsive on the phone.
+            if (i % (frame * 100) === 0) await new Promise((resolve) => setTimeout(resolve));
+        }
+        parts.push(encoder.flush());
+        return {
+            blob: new Blob(parts, { type: 'audio/mpeg' }),
+            extension: 'mp3',
+            seconds: Math.round(wav.samples.length / wav.rate),
+        };
+    }
+
+    const favouriteKey = (mes) => hashText(`${castKey(mes)}|${getVisibleText(mes)}`);
+
+    function paintHeart(mes) {
+        const btn = mes.querySelector('.cai-fav-btn');
+        if (!btn || !favs.items) return;
+        const key = favouriteKey(mes);
+        btn.classList.toggle('is-saved', favs.items.some((f) => f.key === key));
+    }
+
+    async function addFavourite(mes) {
+        const btn = mes.querySelector('.cai-fav-btn');
+        if (btn.classList.contains('is-saving')) return;
+        const text = getVisibleText(mes);
+        const owner = castKey(mes);
+        const key = favouriteKey(mes);
+        const name = mes.getAttribute('ch_name') || '';
+        btn.classList.add('is-saving');
+        try {
+            if ((await readFavourites()).some((f) => f.key === key)) {
+                window.toastr?.info?.('Already in Favourite voices. Remove it there.');
+                return;
+            }
+            // Exactly what was heard, even if the voice settings have changed since.
+            const heard = heardClips.get(mes);
+            const clip = heard?.text === text ? heard.blob : await requestVoice(mes);
+            if (!clip) {
+                window.toastr?.info?.('Nothing to read in this message.');
+                return;
+            }
+            const { blob, extension, seconds } = await toMp3(clip);
+            const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+            const file = `cai-fav-${id}.${extension}`;
+            await uploadFile(file, blob);
+            await changeFavourites((items) => [
+                { id, file, owner, name, key, text, seconds, size: blob.size, savedAt: Date.now() },
+                ...items,
+            ]);
+            window.toastr?.success?.('Saved to Favourite voices.');
+        } catch (error) {
+            console.error('[Cai Header Bar] could not save the favourite', error);
+            window.toastr?.warning?.(`Favourite voice: ${error.message}`);
+        } finally {
+            btn.classList.remove('is-saving');
+            paintHeart(mes);
+        }
+    }
+
+    async function getFavouriteBlob(fav) {
+        const response = await fetch(`/user/files/${fav.file}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error(response.status === 404 ? 'the audio file is missing.' : `HTTP ${response.status}`);
+        return new Blob([await response.arrayBuffer()], { type: fav.file.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav' });
+    }
+
+    function stopFavourite() {
+        if (!favs.playing) return;
+        favs.playing = null;
+        favs.token += 1;
+        stopAudio();
+        renderFavourites();
+    }
+
+    async function playFavourite(fav) {
+        stopReading();
+        stopFavourite();
+        unlockAudio();
+        const token = ++favs.token;
+        favs.playing = fav.id;
+        renderFavourites();
+        try {
+            const blob = await getFavouriteBlob(fav);
+            if (token !== favs.token) return;
+            const audio = reader.audio;
+            const url = URL.createObjectURL(blob);
+            reader.audioUrl = url;
+            audio.src = url;
+            audio.onended = () => {
+                if (audio.ended && reader.audioUrl === url) stopFavourite();
+            };
+            await audio.play();
+        } catch (error) {
+            if (token !== favs.token) return;
+            stopFavourite();
+            window.toastr?.warning?.(`Favourite voice: ${error.message}`);
+        }
+    }
+
+    /** Hands the file to TauriTavern's download bridge (the share sheet on iOS). */
+    async function exportFavourite(fav) {
+        try {
+            const clean = (part) => part.replace(/[^\p{L}\p{N} -]+/gu, '').replace(/\s+/g, ' ').trim();
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(await getFavouriteBlob(fav));
+            const opening = clean(fav.text).split(' ').slice(0, 6).join(' ').slice(0, 50);
+            link.download = `${clean(fav.name) || 'Voice'} - ${opening}.${fav.file.split('.').pop()}`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        } catch (error) {
+            window.toastr?.warning?.(`Favourite voice: ${error.message}`);
+        }
+    }
+
+    async function removeFavourite(fav) {
+        if (favs.playing === fav.id) stopFavourite();
+        try {
+            await changeFavourites((items) => items.filter((f) => f.id !== fav.id));
+            // The list is what counts; a leftover file does no harm.
+            await fetch('/api/files/delete', {
+                method: 'POST',
+                headers: getCtx().getRequestHeaders(),
+                body: JSON.stringify({ path: `/user/files/${fav.file}` }),
+            }).catch(() => {});
+        } catch (error) {
+            window.toastr?.warning?.(`Favourite voice: ${error.message}`);
+        }
+        renderFavourites();
+    }
+
+    function renderFavourites(message) {
+        const root = document.getElementById('cai-favs');
+        if (!root) return;
+        const items = favs.items || [];
+        const names = [...new Set(items.map((f) => f.name))];
+        if (!names.includes(favs.filter)) favs.filter = '';
+        const shown = items.filter((f) => !favs.filter || f.name === favs.filter);
+        const length = (seconds) => (seconds ? ` · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '');
+
+        root.querySelector('.cai-fav-filters').innerHTML = names.length > 1
+            ? ['', ...names].map((name) => `<button type="button" data-filter="${escapeHtml(name)}" class="${name === favs.filter ? 'is-on' : ''}">${escapeHtml(name || 'All')}</button>`).join('')
+            : '';
+        root.querySelector('.cai-cleaner-summary').textContent = items.length
+            ? `${shown.length} · ${formatBytes(shown.reduce((sum, f) => sum + (f.size || 0), 0))}`
+            : '';
+        root.querySelector('.cai-cleaner-list').innerHTML = message || !shown.length
+            ? `<div class="cai-cleaner-empty">${escapeHtml(message || 'Nothing here yet. Tap a message, then ♥.')}</div>`
+            : shown.map((f) => `
+                <div class="cai-fav-row" data-id="${escapeHtml(f.id)}">
+                    <button type="button" class="cai-fav-play${favs.playing === f.id ? ' is-on' : ''}" aria-label="${favs.playing === f.id ? 'Stop' : 'Play'}"><i class="fa-solid ${favs.playing === f.id ? 'fa-stop' : 'fa-play'}"></i></button>
+                    <div class="cai-cleaner-info">
+                        <span class="cai-cleaner-meta"><b>${escapeHtml(f.name)}</b> · ${escapeHtml(formatDate(f.savedAt))}${length(f.seconds)}</span>
+                        <span class="cai-fav-text${favs.open === f.id ? ' is-open' : ''}">${escapeHtml(f.text)}</span>
+                    </div>
+                    <button type="button" class="cai-fav-export" aria-label="Export"><i class="fa-solid fa-arrow-up-from-bracket"></i></button>
+                    <button type="button" class="cai-fav-delete${favs.armed === f.id ? ' is-armed' : ''}" aria-label="Delete">${favs.armed === f.id ? 'Sure?' : '<i class="fa-solid fa-trash-can"></i>'}</button>
+                </div>`).join('');
+    }
+
+    function ensureFavouritesDom() {
+        if (document.getElementById('cai-favs')) return;
+        const root = document.createElement('div');
+        root.id = 'cai-favs';
+        root.innerHTML = `
+            <div class="cai-cleaner-sheet" role="dialog" aria-modal="true" aria-label="Favourite voices">
+                <div class="cai-cleaner-head">
+                    <span class="cai-cleaner-title">Favourite voices</span>
+                    <button type="button" class="cai-cleaner-x" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div class="cai-cleaner-tools">
+                    <span class="cai-fav-filters"></span>
+                    <span class="cai-cleaner-summary"></span>
+                </div>
+                <div class="cai-cleaner-list"></div>
+            </div>`;
+        document.body.appendChild(root);
+
+        root.addEventListener('click', (e) => {
+            if (e.target === root || e.target.closest('.cai-cleaner-x')) {
+                stopFavourite();
+                document.body.classList.remove('cai-favs-open');
+                return;
+            }
+            const filter = e.target.closest('[data-filter]');
+            const fav = favs.items?.find((f) => f.id === e.target.closest('.cai-fav-row')?.dataset.id);
+            const armed = favs.armed;
+            favs.armed = null;
+            if (filter) {
+                favs.filter = filter.dataset.filter;
+            } else if (fav && e.target.closest('.cai-fav-play')) {
+                if (favs.playing === fav.id) stopFavourite(); else playFavourite(fav);
+            } else if (fav && e.target.closest('.cai-fav-export')) {
+                exportFavourite(fav);
+            } else if (fav && e.target.closest('.cai-fav-delete')) {
+                if (armed === fav.id) removeFavourite(fav); else favs.armed = fav.id;
+            } else if (fav) {
+                favs.open = favs.open === fav.id ? null : fav.id;
+            }
+            renderFavourites();
+        });
+    }
+
+    async function openFavourites() {
+        ensureFavouritesDom();
+        favs.armed = null;
+        document.body.classList.add('cai-favs-open');
+        renderFavourites(favs.items ? '' : 'Loading…');
+        try {
+            await readFavourites();
+            renderFavourites();
+        } catch (error) {
+            renderFavourites(`Favourite voices: ${error.message}`);
+        }
+    }
+
+    function addFavouriteButton(mes) {
+        const hint = mes.querySelector('.mes_buttons .extraMesButtonsHint');
+        if (!hint || mes.querySelector('.cai-fav-btn')) return;
+        const btn = document.createElement('div');
+        btn.className = 'mes_button cai-fav-btn fa-solid fa-heart';
+        btn.title = 'Save to Favourite voices';
+        hint.before(btn);
+    }
+
+    function initFavourites() {
+        document.addEventListener('click', (e) => {
+            const mes = e.target.closest?.('#chat .mes');
+            if (!mes) return;
+            if (e.target.closest('.cai-fav-btn')) addFavourite(mes);
+            else if (e.target.closest('.mes_text')) paintHeart(mes); // its toolbar is opening
+        });
+        readFavourites().catch((error) => console.warn('[Cai Header Bar] favourite voices', error));
+    }
+
     function addReadButton(mes) {
+        addFavouriteButton(mes);
         const avatar = mes.querySelector('.mesAvatarWrapper .avatar');
         if (!avatar || mes.querySelector('.cai-read-btn')) return;
         const btn = document.createElement('button');
@@ -1411,6 +1713,7 @@
             menu.appendChild(item);
         };
         add('cai_listen_item', 'fa-headphones', 'Listening mode', () => setListenFirst(!getSettings().listenFirst));
+        add('cai_favs_item', 'fa-heart', 'Favourite voices', openFavourites);
         add('cai_chat_cleaner_item', 'fa-broom', 'Clean up chats', () => openCleaner());
         syncListenMenuItem();
     }
@@ -1478,6 +1781,7 @@
         initReadAloud();
         initListenFirst();
         initAutoVoice();
+        initFavourites();
         createSettingsPanel();
         observeDrawers();
         observePlaceholder();

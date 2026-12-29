@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.12.0 — stylesheet
+   Cai Header Bar v1.13.0 — stylesheet
    - #cai-top-header lives INSIDE #top-settings-holder (absolute, inset: 0).
      We only change the bar HEIGHT via --topBarBlockSize (ST derives #sheld /
      drawer offsets from it). We never touch `top` or safe-area insets.
@@ -301,11 +301,13 @@ html body.cai-header-active.cai-hide-placeholder #send_textarea::placeholder {
 }
 
 /* ---------------- Chat Cleaner (bulk delete old chat files) ---------------- */
-#cai-cleaner {
+#cai-cleaner,
+#cai-favs {
     display: none;
 }
 
-body.cai-cleaner-open #cai-cleaner {
+body.cai-cleaner-open #cai-cleaner,
+body.cai-favs-open #cai-favs {
     position: fixed;
     inset: 0;
     z-index: 30000;
@@ -315,7 +317,7 @@ body.cai-cleaner-open #cai-cleaner {
     background: rgba(0, 0, 0, 0.55);
 }
 
-#cai-cleaner .cai-cleaner-sheet {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-sheet {
     width: 100%;
     max-width: 640px;
     max-height: 86dvh;
@@ -331,7 +333,7 @@ body.cai-cleaner-open #cai-cleaner {
     overflow: hidden;
 }
 
-#cai-cleaner .cai-cleaner-head {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -339,7 +341,7 @@ body.cai-cleaner-open #cai-cleaner {
     padding: 14px 14px 8px 18px;
 }
 
-#cai-cleaner .cai-cleaner-title {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-title {
     font-size: 17px;
     font-weight: 600;
     white-space: nowrap;
@@ -347,7 +349,7 @@ body.cai-cleaner-open #cai-cleaner {
     text-overflow: ellipsis;
 }
 
-#cai-cleaner button {
+:is(#cai-cleaner, #cai-favs) button {
     appearance: none;
     -webkit-appearance: none;
     font: inherit;
@@ -356,7 +358,7 @@ body.cai-cleaner-open #cai-cleaner {
     -webkit-tap-highlight-color: transparent;
 }
 
-#cai-cleaner .cai-cleaner-x {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-x {
     width: 38px;
     height: 38px;
     border: none;
@@ -366,7 +368,7 @@ body.cai-cleaner-open #cai-cleaner {
     flex-shrink: 0;
 }
 
-#cai-cleaner .cai-cleaner-tools {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -374,7 +376,7 @@ body.cai-cleaner-open #cai-cleaner {
     padding: 0 16px 10px;
 }
 
-#cai-cleaner .cai-cleaner-tools button {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-tools button {
     border: 1px solid rgba(255, 255, 255, 0.1);
     background: var(--cai-surface-2, #262b33);
     border-radius: 999px;
@@ -382,13 +384,13 @@ body.cai-cleaner-open #cai-cleaner {
     font-size: 13.5px;
 }
 
-#cai-cleaner .cai-cleaner-summary {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-summary {
     margin-left: auto;
     font-size: 13px;
     color: var(--cai-muted, #7e858f);
 }
 
-#cai-cleaner .cai-cleaner-list {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-list {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -398,7 +400,7 @@ body.cai-cleaner-open #cai-cleaner {
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-#cai-cleaner .cai-cleaner-row {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-row {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -408,16 +410,16 @@ body.cai-cleaner-open #cai-cleaner {
     cursor: pointer;
 }
 
-#cai-cleaner .cai-cleaner-row.is-checked {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-row.is-checked {
     background: rgba(229, 83, 83, 0.1);
 }
 
-#cai-cleaner .cai-cleaner-row.is-open {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-row.is-open {
     opacity: 0.55;
     cursor: default;
 }
 
-#cai-cleaner .cai-cleaner-row input {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-row input {
     width: 20px;
     height: 20px;
     flex-shrink: 0;
@@ -425,46 +427,46 @@ body.cai-cleaner-open #cai-cleaner {
     accent-color: #e05656;
 }
 
-#cai-cleaner .cai-cleaner-info {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-info {
     display: flex;
     flex-direction: column;
     min-width: 0;
     gap: 2px;
 }
 
-#cai-cleaner .cai-cleaner-name {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-name {
     font-size: 14.5px;
     line-height: 1.3;
     white-space: normal;
     overflow-wrap: anywhere;
 }
 
-#cai-cleaner .cai-cleaner-meta {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-meta {
     font-size: 12.5px;
     color: var(--cai-muted, #7e858f);
 }
 
-#cai-cleaner .cai-cleaner-empty {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-empty {
     padding: 28px 8px;
     text-align: center;
     color: var(--cai-muted, #7e858f);
     font-size: 14px;
 }
 
-#cai-cleaner .cai-cleaner-foot {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-foot {
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 12px 16px 16px;
 }
 
-#cai-cleaner .cai-cleaner-note {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-note {
     flex: 1;
     font-size: 12px;
     color: var(--cai-muted, #7e858f);
 }
 
-#cai-cleaner .cai-cleaner-delete {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-delete {
     border: none;
     border-radius: 12px;
     padding: 11px 18px;
@@ -475,12 +477,12 @@ body.cai-cleaner-open #cai-cleaner {
     white-space: nowrap;
 }
 
-#cai-cleaner .cai-cleaner-delete.is-armed {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-delete.is-armed {
     background: #d64545;
     color: #fff;
 }
 
-#cai-cleaner .cai-cleaner-delete:disabled {
+:is(#cai-cleaner, #cai-favs) .cai-cleaner-delete:disabled {
     opacity: 0.4;
     cursor: default;
 }
@@ -592,4 +594,96 @@ body.cai-read-aloud .mes .cai-read-btn.is-ready {
     background: var(--cai-read-color, #5b93f5) !important;
     color: #fff !important;
     opacity: 1 !important;
+}
+
+/* ---------------- Favourite voices ---------------- */
+#chat .mes .mes_buttons .cai-fav-btn.is-saved {
+    color: #ff6b8a !important;
+    opacity: 1 !important;
+}
+
+.cai-fav-btn.is-saving {
+    animation: cai-voice-pulse 0.6s ease-in-out infinite alternate;
+}
+
+body:not(.cai-read-aloud) .cai-fav-btn,
+.mes[is_user="true"] .cai-fav-btn,
+.mes[ch_name="SillyTavern System"] .cai-fav-btn {
+    display: none !important;
+}
+
+#cai-favs .cai-cleaner-list {
+    min-height: 180px;
+    padding-bottom: 18px;
+}
+
+#cai-favs .cai-fav-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+#cai-favs .cai-fav-filters .is-on {
+    background: var(--cai-read-color, #5b93f5);
+    color: #fff;
+}
+
+#cai-favs .cai-fav-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 11px 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+#cai-favs .cai-fav-row .cai-cleaner-info {
+    flex: 1;
+    gap: 3px;
+    padding-left: 6px;
+    cursor: pointer;
+}
+
+#cai-favs .cai-fav-row button {
+    flex-shrink: 0;
+    min-width: 36px;
+    height: 38px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--cai-muted, #9aa1ab);
+    font-size: 15px;
+}
+
+#cai-favs .cai-fav-row .cai-fav-play {
+    width: 38px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--cai-read-color, #5b93f5) 20%, transparent);
+    color: var(--cai-read-color, #5b93f5);
+}
+
+#cai-favs .cai-fav-row .cai-fav-play.is-on {
+    background: var(--cai-read-color, #5b93f5);
+    color: #fff;
+}
+
+#cai-favs .cai-fav-row .cai-fav-delete.is-armed {
+    padding: 0 9px;
+    background: #d64545;
+    color: #fff;
+    font-size: 13px;
+}
+
+#cai-favs .cai-fav-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 14.5px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+#cai-favs .cai-fav-text.is-open {
+    display: block;
+    white-space: pre-line;
 }
