@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.10.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.11.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -22,6 +22,7 @@
         fontMode: 'cai', // 'cai' (Open Sans) | 'lion' (Fira Sans) | 'theme' (leave theme font alone)
         readAloud: true,
         listenFirst: false, // blur new replies until tapped
+        autoVoice: 'off', // in listening mode, per new reply: 'off' | 'prepare' | 'play'
         readService: 'aistudio', // 'aistudio' | 'openrouter'
         readModel: '3.8', // '3.8' | '3.1'
     };
@@ -486,6 +487,15 @@
                         <input id="cai_listen_first" type="checkbox" ${settings.listenFirst ? 'checked' : ''} />
                         <span>Listening mode: blur new replies until tapped</span>
                     </label>
+                    <div class="cai-setting-row" data-read="listen">
+                        <label for="cai_auto_voice">When a new reply is finished</label>
+                        <select id="cai_auto_voice" class="text_pole">
+                            <option value="off" ${sel('autoVoice', 'off')}>Wait for my tap on ▶</option>
+                            <option value="prepare" ${sel('autoVoice', 'prepare')}>Get the voice ready</option>
+                            <option value="play" ${sel('autoVoice', 'play')}>Get it ready and play it</option>
+                        </select>
+                        <small>The last two use one voice request for every reply. Only while listening mode is on.</small>
+                    </div>
                     <div class="cai-setting-row">
                         <label for="cai_read_service">Read aloud through</label>
                         <select id="cai_read_service" class="text_pole">
@@ -545,6 +555,7 @@
         };
         bind('#cai_read_service', 'readService', 'value', refreshReader);
         bind('#cai_read_model', 'readModel', 'value', refreshReader);
+        bind('#cai_auto_voice', 'autoVoice', 'value', () => {});
         block.querySelector('#cai_openrouter_save').addEventListener('click', saveOpenRouterKey);
         block.querySelector('#cai_gemini_voice').addEventListener('change', (e) => saveGeminiCast({ voice: e.target.value }));
         block.querySelector('#cai_gemini_note').addEventListener('change', (e) => saveGeminiCast({ note: e.target.value.trim() }));
@@ -584,11 +595,15 @@
     function getVisibleText(mes) {
         const body = mes.querySelector('.mes_text');
         if (!body) return '';
+        // ST skips rendering off-screen messages (content-visibility), and innerText is empty
+        // for those: render this one while reading it.
+        mes.style.setProperty('content-visibility', 'visible', 'important');
         // innerText = only what is actually shown (skips hidden parts, keeps line breaks).
         let text = body.innerText || '';
         for (const pre of body.querySelectorAll('pre')) {
             if (pre.innerText) text = text.replace(pre.innerText, ' ');
         }
+        mes.style.removeProperty('content-visibility');
         return text
             .replace(/https?:\/\/\S+/g, ' ')
             .replace(/[*_~`#|<>]+/g, ' ')
@@ -626,9 +641,10 @@
     function syncReadSettings() {
         const root = document.getElementById('cai_header_bar_settings');
         if (!root) return;
-        const { readService, readModel } = getSettings();
+        const { readService, readModel, listenFirst } = getSettings();
+        const shown = [readService, readModel, listenFirst && 'listen'];
         root.querySelectorAll('[data-read]').forEach((row) => {
-            row.hidden = ![readService, readModel].includes(row.getAttribute('data-read'));
+            row.hidden = !shown.includes(row.getAttribute('data-read'));
         });
         const key = castKey();
         const cast = getGeminiCast(key);
@@ -863,17 +879,10 @@
         return audio;
     }
 
-    async function startReading(mes) {
+    /** Audio for what the message shows right now; null when there is nothing to say. */
+    function requestVoice(mes) {
         const text = getVisibleText(mes);
-        if (!/[\p{L}\p{N}]/u.test(text)) {
-            window.toastr?.info?.('Nothing to read in this message.');
-            return;
-        }
-        stopReading();
-        unlockAudio();
-        const token = reader.token;
-        setReadingMes(mes, true);
-
+        if (!/[\p{L}\p{N}]/u.test(text)) return null;
         const { readService: service, readModel } = getSettings();
         const owner = castKey(mes);
         const { voice, note } = getGeminiCast(owner);
@@ -881,8 +890,22 @@
         const prompt = readModel === '3.1'
             ? `Read the transcript aloud. Style: ${note || 'natural, conversational'}.\n\n#### TRANSCRIPT\n${text}`
             : text;
+        return getSpeechAudio(owner, { service, model: GEMINI_MODELS[readModel], voice, text: prompt });
+    }
+
+    async function startReading(mes) {
+        const voiceReady = requestVoice(mes);
+        if (!voiceReady) {
+            window.toastr?.info?.('Nothing to read in this message.');
+            return;
+        }
+        stopReading();
+        unlockAudio();
+        const token = reader.token;
+        setReadingMes(mes, true);
+        mes.querySelector('.cai-read-btn')?.classList.remove('is-ready');
         try {
-            const blob = await getSpeechAudio(owner, { service, model: GEMINI_MODELS[readModel], voice, text: prompt });
+            const blob = await voiceReady;
             if (token !== reader.token) return;
             if (!mes.isConnected) {
                 stopReading();
@@ -899,10 +922,62 @@
             if (token === reader.token) setReadingMes(mes);
         } catch (error) {
             if (token !== reader.token) return;
-            console.error('[Cai Header Bar] read aloud failed', error);
             stopReading();
+            if (error.name === 'NotAllowedError') { // autoplay refused by iOS: one tap away
+                mes.querySelector('.cai-read-btn')?.classList.add('is-ready');
+                return;
+            }
+            console.error('[Cai Header Bar] read aloud failed', error);
             window.toastr?.warning?.(`Read aloud: ${error.message}`);
         }
+    }
+
+    /** Listening mode: fetch (and maybe play) the voice of a reply that has just been finished. */
+    async function autoVoice(id) {
+        const { enabled, readAloud, listenFirst, autoVoice: mode } = getSettings();
+        if (!enabled || !readAloud || !listenFirst || mode === 'off') return;
+        const ctx = getCtx();
+        const mes = document.querySelector(`#chat .mes[mesid="${Number(id)}"]`);
+        const message = ctx?.chat?.[Number(id)];
+        if (!mes || !message || message.is_user || message.is_system || Number(id) !== ctx.chat.length - 1) return;
+
+        const btn = mes.querySelector('.cai-read-btn');
+        const swipe = message.swipe_id;
+        const voiceReady = requestVoice(mes);
+        if (!btn || !voiceReady) return;
+        btn.classList.add('is-preparing');
+        try {
+            await voiceReady;
+        } catch (error) {
+            // A tap in the meantime reports the error itself.
+            if (reader.mes !== mes) window.toastr?.warning?.(`Read aloud: ${error.message}`);
+            return;
+        } finally {
+            btn.classList.remove('is-preparing');
+        }
+        if (!mes.isConnected || message.swipe_id !== swipe || reader.mes === mes) return;
+        if (mode === 'play' && !reader.mes && !document.hidden) startReading(mes);
+        else btn.classList.add('is-ready');
+    }
+
+    function initAutoVoice() {
+        const ctx = getCtx();
+        const types = ctx?.eventTypes || ctx?.event_types || {};
+        let stopped = false;
+        ctx?.eventSource?.on?.(types.GENERATION_STARTED, () => { stopped = false; });
+        ctx?.eventSource?.on?.(types.GENERATION_STOPPED, () => { stopped = true; });
+        ctx?.eventSource?.on?.(types.CHARACTER_MESSAGE_RENDERED, (id, type) => {
+            if (stopped || ['first_message', 'command', 'extension', 'quiet'].includes(type)) return;
+            autoVoice(id); // not awaited: ST waits for its listeners
+        });
+        ctx?.eventSource?.on?.(types.MESSAGE_SWIPED, (id) => {
+            document.querySelector(`#chat .mes[mesid="${Number(id)}"] .cai-read-btn`)?.classList.remove('is-ready');
+        });
+        // iOS only lets sound start by itself after one tap has played something.
+        document.addEventListener('click', () => {
+            const { listenFirst, autoVoice: mode } = getSettings();
+            if (!reader.audio && listenFirst && mode === 'play') unlockAudio();
+        });
     }
 
     function addReadButton(mes) {
@@ -982,6 +1057,7 @@
         const checkbox = document.getElementById('cai_listen_first');
         if (checkbox) checkbox.checked = Boolean(on);
         syncListenMenuItem();
+        syncReadSettings();
     }
 
     function syncListenMenuItem() {
@@ -1337,6 +1413,7 @@
         createMergedLeftButton();
         initReadAloud();
         initListenFirst();
+        initAutoVoice();
         createSettingsPanel();
         observeDrawers();
         observePlaceholder();
