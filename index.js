@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.8.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.9.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -748,16 +748,110 @@
         return wavFromPcm(data, rate || OPENROUTER_PCM_RATE);
     }
 
-    /** Repeats and taps during loading share one request: every request costs quota or money. */
-    function getSpeechAudio(request) {
-        const key = JSON.stringify(request);
-        let audio = geminiCache.get(key);
-        geminiCache.delete(key);
-        if (!audio) {
-            audio = requestSpeech(request);
-            audio.catch(() => geminiCache.delete(key));
+    /* Saved clips: the last few per character, as files in TauriTavern's user/files folder, so
+       they survive a restart and travel with TT's export and sync. Each character owns a fixed
+       set of file names that get overwritten; nothing piles up here or in a synced copy.
+       The index lives in the extension settings. Storage trouble must never block playback. */
+    const CLIPS_PER_CHARACTER = 3;
+    let clipWrites = Promise.resolve();
+
+    function hashText(text) {
+        let a = 0xdeadbeef;
+        let b = 0x41c6ce57;
+        for (let i = 0; i < text.length; i++) {
+            const c = text.charCodeAt(i);
+            a = Math.imul(a ^ c, 2654435761);
+            b = Math.imul(b ^ c, 1597334677);
         }
-        geminiCache.set(key, audio);
+        a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+        b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+        return (b >>> 0).toString(36) + (a >>> 0).toString(36);
+    }
+
+    /** Tells whether a file still is the indexed clip (sync may bring files and settings apart). */
+    function fingerprint(bytes) {
+        const step = Math.max(1, Math.floor(bytes.length / 2000));
+        let sample = `${bytes.length}:`;
+        for (let i = 0; i < bytes.length; i += step) sample += String.fromCharCode(bytes[i]);
+        return hashText(sample);
+    }
+
+    const clipFile = (owner, slot) => `cai-voice-${hashText(owner)}-${slot}.wav`;
+    const getClips = (owner) => getSettings().clips?.[owner] || [];
+
+    /** Newest first. */
+    function setClips(owner, clips) {
+        const settings = getSettings();
+        settings.clips = { ...settings.clips, [owner]: clips };
+        saveSettings();
+    }
+
+    async function loadClip(owner, key) {
+        const clip = getClips(owner).find((c) => c.key === key);
+        if (!clip) return null;
+        const others = () => getClips(owner).filter((c) => c.key !== key);
+        try {
+            const response = await fetch(`/user/files/${clipFile(owner, clip.slot)}`, { cache: 'no-store' });
+            const bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+            if (bytes && fingerprint(bytes) === clip.check) {
+                setClips(owner, [clip, ...others()]);
+                return new Blob([bytes], { type: 'audio/wav' });
+            }
+            setClips(owner, others());
+        } catch (error) {
+            console.warn('[Cai Header Bar] could not load the saved clip', error);
+        }
+        return null;
+    }
+
+    function toBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const file = new FileReader();
+            file.onload = () => resolve(String(file.result).split(',')[1]);
+            file.onerror = () => reject(file.error);
+            file.readAsDataURL(blob);
+        });
+    }
+
+    async function saveClip(owner, key, blob) {
+        try {
+            const kept = getClips(owner).filter((c) => c.key !== key).slice(0, CLIPS_PER_CHARACTER - 1);
+            const slot = Array.from({ length: CLIPS_PER_CHARACTER }, (_, i) => i + 1).find((n) => !kept.some((c) => c.slot === n));
+            const check = fingerprint(new Uint8Array(await blob.arrayBuffer()));
+            setClips(owner, kept); // the old clip in this slot is gone from here on
+            const response = await fetch('/api/files/upload', {
+                method: 'POST',
+                headers: getCtx().getRequestHeaders(),
+                body: JSON.stringify({ name: clipFile(owner, slot), data: await toBase64(blob) }),
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            setClips(owner, [{ key, slot, check }, ...getClips(owner)]);
+        } catch (error) {
+            console.warn('[Cai Header Bar] could not save the clip', error);
+        }
+    }
+
+    /** From memory, else the saved file, else one request (shared by taps during loading). */
+    function getSpeechAudio(owner, request) {
+        const { service, ...spoken } = request; // both services give the same voice
+        const key = hashText(JSON.stringify(spoken));
+        const cacheKey = `${owner}|${key}`;
+        let audio = geminiCache.get(cacheKey);
+        geminiCache.delete(cacheKey);
+        const clip = audio && getClips(owner).find((c) => c.key === key);
+        if (clip) setClips(owner, [clip, ...getClips(owner).filter((c) => c !== clip)]);
+        if (!audio) {
+            audio = (async () => {
+                await clipWrites;
+                const saved = await loadClip(owner, key);
+                if (saved) return saved;
+                const blob = await requestSpeech(request);
+                clipWrites = clipWrites.then(() => saveClip(owner, key, blob));
+                return blob;
+            })();
+            audio.catch(() => geminiCache.delete(cacheKey));
+        }
+        geminiCache.set(cacheKey, audio);
         if (geminiCache.size > GEMINI_CACHE_MAX) geminiCache.delete(geminiCache.keys().next().value);
         return audio;
     }
@@ -774,13 +868,14 @@
         setReadingMes(mes, true);
 
         const { readService: service, readModel } = getSettings();
-        const { voice, note } = getGeminiCast(castKey(mes));
+        const owner = castKey(mes);
+        const { voice, note } = getGeminiCast(owner);
         // 3.8 reads its input word for word, so notes may only go to 3.1.
         const prompt = readModel === '3.1'
             ? `Read the transcript aloud. Style: ${note || 'natural, conversational'}.\n\n#### TRANSCRIPT\n${text}`
             : text;
         try {
-            const blob = await getSpeechAudio({ service, model: GEMINI_MODELS[readModel], voice, text: prompt });
+            const blob = await getSpeechAudio(owner, { service, model: GEMINI_MODELS[readModel], voice, text: prompt });
             if (token !== reader.token) return;
             if (!mes.isConnected) {
                 stopReading();
