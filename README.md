@@ -1,4 +1,4 @@
-# Cai Header Bar (SillyTavern / TauriTavern Extension) v1.11.0
+# Cai Header Bar (SillyTavern / TauriTavern Extension) v1.12.0
 
 为 SillyTavern / TauriTavern（iOS）提供仿 Character.AI 的顶栏与底部输入体验，配合 `Cai-Inspired Mod (iOS Polished)` 主题使用效果最好。
 
@@ -10,7 +10,7 @@
 - **占位文案**：`Message {{char}}...` / `给 {{char}} 发消息` / 隐藏。断开 API 时保留 ST 原本的 “Not connected” 提示；关闭扩展会还原原文案。
 - **本地字体（无外链）**：c.ai 同款 Open Sans / Lion 原版 Fira Sans / 跟随主题，扩展设置里切换。字体文件在 `fonts/`，SIL OFL 授权。
 - **批量清理聊天**：🪄 扩展菜单 → **Clean up chats**（或扩展设置里的按钮、`/cai-clean`）。列出当前角色所有聊天文件（日期 / 条数 / 大小，按最新排序），勾选后点两次 Delete 删除。当前打开的那条不能选。群聊不支持。
-- **朗读**：角色头像下面的 ▶，用 Gemini 语音朗读这条消息，再点停止。可走 Google AI Studio 或 OpenRouter；3.8 最自然，3.1 可以给每个角色写演技指示。每个角色单独选声音。每个角色保留最近 3 条音频（存在 TT 的 `user/files`，跟着导出 / 同步走），重播不再请求。key 存在 TauriTavern 自己的密钥库里，扩展不保存。
+- **朗读**：角色头像下面的 ▶，用 Gemini 语音朗读这条消息，再点停止。可走 Vertex AI、Google AI Studio 或 OpenRouter；3.8 最自然。演技指示：Vertex 上 3.8 / 3.1 都能写，其他两条线路只有 3.1 能写。每个角色单独选声音。每个角色保留最近 3 条音频（存在 TT 的 `user/files`，跟着导出 / 同步走），重播不再请求。key 存在 TauriTavern 自己的密钥库里，扩展不保存。
 - **听力模式**（默认关）：新回复先糊住，点 ▶ 照样能听，点气泡才显示文字。🪄 扩展菜单 → **Listening mode** 一键开关。可选：回复写完后自动备好语音，或备好直接播放（每条回复都会用一次语音额度）。
 - 快捷命令 `/cai-header` 开关整个扩展（万一顶栏出问题也能救回来）。
 

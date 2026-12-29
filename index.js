@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.11.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.12.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -7,7 +7,7 @@
      drawers are never trapped under it.
    - "+" opens a tray showing ST's real Chat Options / Extensions triggers.
    - A c.ai-style play button under the character avatar reads the message aloud
-     with Gemini TTS, through TauriTavern's own routes (Google AI Studio or OpenRouter).
+     with Gemini TTS, through TauriTavern's own routes (Vertex AI, Google AI Studio or OpenRouter).
    - Bundled local fonts (no external font links): Open Sans (c.ai) / Fira Sans
      (Lion original).
    ========================================================================== */
@@ -23,7 +23,7 @@
         readAloud: true,
         listenFirst: false, // blur new replies until tapped
         autoVoice: 'off', // in listening mode, per new reply: 'off' | 'prepare' | 'play'
-        readService: 'aistudio', // 'aistudio' | 'openrouter'
+        readService: 'aistudio', // 'aistudio' | 'vertex' | 'openrouter'
         readModel: '3.8', // '3.8' | '3.1'
     };
     const FONT_CLASSES = {
@@ -500,8 +500,10 @@
                         <label for="cai_read_service">Read aloud through</label>
                         <select id="cai_read_service" class="text_pole">
                             <option value="aistudio" ${sel('readService', 'aistudio')}>Google AI Studio</option>
+                            <option value="vertex" ${sel('readService', 'vertex')}>Vertex AI</option>
                             <option value="openrouter" ${sel('readService', 'openrouter')}>OpenRouter</option>
                         </select>
+                        <small data-read="vertex">Uses the Vertex AI login and region saved in TauriTavern's API Connections, whatever the chat itself is connected to.</small>
                         <small data-read="aistudio">Uses the Google AI Studio key saved in TauriTavern's API Connections.</small>
                     </div>
                     <div class="cai-setting-row" data-read="openrouter">
@@ -515,7 +517,7 @@
                     <div class="cai-setting-row">
                         <label for="cai_read_model">Voice model</label>
                         <select id="cai_read_model" class="text_pole">
-                            <option value="3.8" ${sel('readModel', '3.8')}>Gemini 3.8 (most natural)</option>
+                            <option value="3.8" ${sel('readModel', '3.8')}>Gemini 3.8 (most natural; acting notes on Vertex only)</option>
                             <option value="3.1" ${sel('readModel', '3.1')}>Gemini 3.1 (follows acting notes)</option>
                         </select>
                     </div>
@@ -523,9 +525,9 @@
                         <label for="cai_gemini_voice">Voice for <b id="cai_gemini_char"></b></label>
                         <select id="cai_gemini_voice" class="text_pole"></select>
                     </div>
-                    <div class="cai-setting-row" data-read="3.1">
+                    <div class="cai-setting-row" data-read="notes">
                         <label for="cai_gemini_note">Acting note for this character</label>
-                        <textarea id="cai_gemini_note" class="text_pole" rows="2" placeholder="British accent, dry, a little smug"></textarea>
+                        <textarea id="cai_gemini_note" class="text_pole" rows="2" placeholder="Optional. Accent or voice only, e.g. British accent"></textarea>
                     </div>
                     <div class="cai-setting-row">
                         <div id="cai_open_cleaner" class="menu_button menu_button_icon"><i class="fa-solid fa-broom"></i><span>Clean up chats (current character)</span></div>
@@ -572,7 +574,7 @@
     const reader = { token: 0, mes: null, audio: null, audioUrl: '' };
     const GEMINI_MODELS = { '3.8': 'gemini-3.8-flash-tts', '3.1': 'gemini-3.1-flash-tts-preview' };
     const OPENROUTER_SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
-    const OPENROUTER_PCM_RATE = 24000;
+    const DEFAULT_PCM_RATE = 24000;
     const GEMINI_VOICES = {
         male: {
             Achird: 'friendly', Algenib: 'gravelly', Algieba: 'smooth', Alnilam: 'firm', Charon: 'informative',
@@ -587,6 +589,14 @@
         },
     };
     const GEMINI_DEFAULT_VOICE = 'Algieba';
+    // Starting voice and acting note per character, used until changed in the settings.
+    // Keyed by hashText(avatar file name), so character names stay out of this public file.
+    const CAST_PRESETS = {
+        'hd79032m89m2': { voice: 'Algieba', note: 'Young upper-class British accent, unhurried drawl' },
+        'y71yg91yscuzm': { voice: 'Iapetus', note: 'Young New Yorker raised in Brooklyn, relaxed and grounded, with only a faint Latino inflection' },
+        'vo2p1mz45n1f': { voice: 'Charon', note: 'Gentle, low and composed, slightly distant, neutral accent' },
+        '1uq6vz3udvxw4': { voice: 'Schedar', note: 'Refined upper-class British accent, low, measured and precise' },
+    };
     const GEMINI_CACHE_MAX = 12;
     // 0.05 s of silence. Played inside the tap so iOS lets the same <audio> start later on.
     const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAA' + 'A'.repeat(1067) + '==';
@@ -625,15 +635,27 @@
     }
 
     function getGeminiCast(key) {
-        const cast = getSettings().geminiCast?.[key];
-        return { voice: cast?.voice || GEMINI_DEFAULT_VOICE, note: cast?.note || '' };
+        const settings = getSettings();
+        if (!settings.castNotesReset) {
+            // Before 1.12 an empty note was saved along with every voice choice.
+            for (const cast of Object.values(settings.geminiCast || {})) {
+                if (cast.note === '') delete cast.note;
+            }
+            settings.castNotesReset = true;
+        }
+        const cast = settings.geminiCast?.[key];
+        const preset = CAST_PRESETS[hashText(key)];
+        return {
+            voice: cast?.voice || preset?.voice || GEMINI_DEFAULT_VOICE,
+            note: cast?.note ?? preset?.note ?? '',
+        };
     }
 
     function saveGeminiCast(patch) {
         const key = castKey();
         if (!key) return;
         const settings = getSettings();
-        settings.geminiCast = { ...settings.geminiCast, [key]: { ...getGeminiCast(key), ...patch } };
+        settings.geminiCast = { ...settings.geminiCast, [key]: { ...settings.geminiCast?.[key], ...patch } };
         saveSettings();
         stopReading();
     }
@@ -642,7 +664,7 @@
         const root = document.getElementById('cai_header_bar_settings');
         if (!root) return;
         const { readService, readModel, listenFirst } = getSettings();
-        const shown = [readService, readModel, listenFirst && 'listen'];
+        const shown = [readService, readModel, listenFirst && 'listen', (readModel === '3.1' || readService === 'vertex') && 'notes'];
         root.querySelectorAll('[data-read]').forEach((row) => {
             row.hidden = !shown.includes(row.getAttribute('data-read'));
         });
@@ -751,7 +773,45 @@
         return String(message || `HTTP ${status}`).slice(0, 200);
     }
 
-    async function requestSpeech({ service, model, voice, text }) {
+    /** Vertex: TT has no speech route for it, so this is a quiet chat request whose body is
+        replaced with a speech request. TT signs it with the saved Vertex login. */
+    async function fetchVertexAudio({ model, voice, text, style }) {
+        const ctx = getCtx();
+        const { vertexai_auth_mode, vertexai_region, vertexai_express_project_id } = ctx.chatCompletionSettings || {};
+        const part = style ? { text, speech_metadata: { style } } : { text };
+        const response = await fetch('/api/backends/chat-completions/generate', {
+            method: 'POST',
+            headers: ctx.getRequestHeaders(),
+            body: JSON.stringify({
+                type: 'quiet',
+                stream: false,
+                chat_completion_source: 'vertexai',
+                vertexai_auth_mode,
+                vertexai_region,
+                vertexai_express_project_id,
+                model,
+                messages: [{ role: 'user', content: text }],
+                custom_include_body: JSON.stringify({
+                    contents: [{ role: 'user', parts: [part] }],
+                    generationConfig: {
+                        responseModalities: ['AUDIO'],
+                        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+                    },
+                }),
+            }),
+        });
+        const raw = await response.text();
+        if (!response.ok) throw new Error(describeError(response.status, raw));
+        const result = JSON.parse(raw);
+        const audio = result.responseContent?.parts?.map((p) => p.inlineData || p.inline_data).find((d) => d?.data);
+        if (!audio) throw new Error(describeError(response.status, result.error ? raw : 'no audio returned.'));
+        return {
+            data: Uint8Array.from(atob(audio.data), (c) => c.charCodeAt(0)).buffer,
+            type: audio.mimeType || audio.mime_type || '',
+        };
+    }
+
+    async function fetchRouteAudio({ service, model, voice, text }) {
         const viaOpenRouter = service === 'openrouter';
         const response = await fetch(viaOpenRouter ? '/api/openai/custom/generate-voice' : '/api/google/generate-native-tts', {
             method: 'POST',
@@ -762,13 +822,15 @@
                 : { api: 'makersuite', model, voice, text }),
         });
         if (!response.ok) throw new Error(describeError(response.status, await response.text()));
+        return { data: await response.arrayBuffer(), type: response.headers.get('content-type') || '' };
+    }
 
-        const data = await response.arrayBuffer();
+    async function requestSpeech(request) {
+        const { data, type } = await (request.service === 'vertex' ? fetchVertexAudio : fetchRouteAudio)(request);
         if (data.byteLength < 100) throw new Error('empty audio returned.');
         const isWav = new TextDecoder('latin1').decode(data.slice(0, 4)) === 'RIFF';
         if (isWav) return new Blob([data], { type: 'audio/wav' });
-        const rate = Number(/rate=(\d+)/.exec(response.headers.get('content-type') || '')?.[1]);
-        return wavFromPcm(data, rate || OPENROUTER_PCM_RATE);
+        return wavFromPcm(data, Number(/rate=(\d+)/.exec(type)?.[1]) || DEFAULT_PCM_RATE);
     }
 
     /* Saved clips: the last few per character, as files in TauriTavern's user/files folder, so
@@ -856,7 +918,7 @@
 
     /** From memory, else the saved file, else one request (shared by taps during loading). */
     function getSpeechAudio(owner, request) {
-        const { service, ...spoken } = request; // both services give the same voice
+        const { service, ...spoken } = request; // every service gives the same voice
         const key = hashText(JSON.stringify(spoken));
         const cacheKey = `${owner}|${key}`;
         let audio = geminiCache.get(cacheKey);
@@ -886,11 +948,13 @@
         const { readService: service, readModel } = getSettings();
         const owner = castKey(mes);
         const { voice, note } = getGeminiCast(owner);
-        // 3.8 reads its input word for word, so notes may only go to 3.1.
+        // 3.8 reads its input word for word: notes go in a field of their own, which only the
+        // Vertex path can send. 3.1 takes them as part of the text.
+        const style = readModel !== '3.1' && service === 'vertex' && note ? { style: note } : {};
         const prompt = readModel === '3.1'
             ? `Read the transcript aloud. Style: ${note || 'natural, conversational'}.\n\n#### TRANSCRIPT\n${text}`
             : text;
-        return getSpeechAudio(owner, { service, model: GEMINI_MODELS[readModel], voice, text: prompt });
+        return getSpeechAudio(owner, { service, model: GEMINI_MODELS[readModel], voice, text: prompt, ...style });
     }
 
     async function startReading(mes) {
