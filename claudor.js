@@ -1,4 +1,4 @@
-/* Claudor: edit the current character's worldbooks by talking to a model over the API, without
+/* Claudor: edit the current character's worldbooks and card by talking to a model over the API, without
    going through the chat. Loaded by index.js the first time the panel is opened.
 
    Everything is read raw and written raw: {{user}} and {{char}} reach the model as written, and
@@ -7,6 +7,9 @@
 const RULES_FILE = 'cai-claudor-rules.md';
 const MAX_TOKENS = 32000;
 const UNDO_LIMIT = 10;
+/* The card is handled like one more book, with a field per entry. */
+const CARD = 'character card';
+const CARD_FIELDS = ['description', 'personality', 'scenario', 'mes_example', 'system_prompt', 'post_history_instructions'];
 
 const ROUTES = {
     openrouter: { label: 'OpenRouter', source: 'openrouter', models: ['anthropic/claude-opus-5.6', 'anthropic/claude-sonnet-5.6'] },
@@ -16,9 +19,9 @@ const ROUTES = {
 /* USD per million input / output tokens, checked 2026-12. Only for the estimate on screen. */
 const PRICES = [[/opus-5[.-]6/, 4, 20], [/sonnet-5[.-]6/, 2, 10]];
 
-const SYSTEM_PROMPT = `You maintain the long-term memory of a SillyTavern roleplay: the worldbook entries that a separate story model reads on every request. You are not writing the story and never speak as a character.
+const SYSTEM_PROMPT = `You maintain what a separate story model reads on every request of a SillyTavern roleplay: the worldbook entries, which are its long-term memory, and the character card. You are not writing the story and never speak as a character.
 
-You receive the raw character card, the user persona, the worldbook entries and a stretch of the chat log. The person you talk to owns the story. Answer in the language they write in, casually and briefly. They read on a phone.
+You receive the raw character card, the user persona, the worldbook entries, a stretch of the chat log and usually the preset (the general writing instructions). The person you talk to owns the story. Answer in the language they write in, casually and briefly. They read on a phone.
 
 # How to change an entry
 Put every change in one of the blocks below. They are parsed by a program and shown to the person as before/after cards; nothing is saved until they approve it.
@@ -41,12 +44,25 @@ Add an entry (it copies position, depth and trigger settings from the entry name
 text of the entry
 </add>
 
+Change the character card with the same <edit> block, using book="character card" and the field name as uid:
+<edit book="character card" uid="description">
+...
+</edit>
+
 Rules for the blocks:
 - <find>, <from> and <to> must match the entry character for character, including indentation, and <find> and <from> must occur only once in it. To insert, find a neighbouring line and repeat it in <replace>.
 - Edits to one entry are applied in the order you give them, each on the result of the previous one. Do not let them overlap.
 - Write no code fences around the blocks and no escaping inside them.
 - {{user}} and {{char}} are placeholders. Where an entry uses them, keep them; never swap them for the names, or names for them.
-- Never use <edit> for the character card or the persona. If one of those needs a change, quote the old and new text in your message for the person to paste.
+- The persona and the preset cannot be edited here. If one of those needs a change, quote the old and new text in your message for the person to paste. The preset is shared by all of the person's characters, so say so when you suggest changing it.
+
+# When the character does not feel right
+The person may ask for a different tone, or say that the story model misreads the character.
+- First find the cause in the material: which line in the card, the worldbook, the example dialogue or the preset produces what they describe, or what is missing. Name it in one or two sentences.
+- Then fix it there. Rewrite or cut the line at fault before adding a new one; a stack of corrections makes the character worse.
+- State the logic (what pulls at the character, under which conditions), not sample actions or lines, because the story model copies examples word for word.
+- Change only what the request is about. Leave the example dialogue alone unless they ask for it or it is the cause.
+- If the cause could be one of two different things, ask before you rewrite.
 
 # Facts
 - The chat log is canon. If an entry contradicts it, the log wins. Never invent anything that is not in the material.
@@ -59,7 +75,7 @@ Write the blocks, and outside them a short note: what changed, and only the judg
 
 const RULES_INTRO = `# The person's own editing conventions
 Follow these for what to write and where. They were written for sessions on a computer: ignore the parts about folders, files, snapshots, drafts and delivery, and use the blocks described above instead.
-If they conflict with the block format above, the block format wins.`;
+If they conflict with the block format above, the block format wins. That includes the character card: here you may edit it with blocks.`;
 
 const UPDATE_REQUEST = `Update the memory with everything new in the chat log. Follow the conventions: record the new events and the current state, compress what has aged out of the live window, fix entries that the story has made false, and keep each fact in its one home.`;
 
@@ -71,6 +87,7 @@ let books = []; // [{ name, on }]
 let rules = null; // text, '' when there is none
 let chatScope = 'new';
 let pasting = false;
+let withPreset = true;
 let writes = Promise.resolve();
 
 const $ = (selector) => root.querySelector(selector);
@@ -140,6 +157,25 @@ function pickChat(scope) {
     return { chat, from: scope === 'new' ? firstNewMessage(chat) : Math.max(0, chat.length - 20) };
 }
 
+const cardOwner = () => env.getCtx().characters.find((char) => char.avatar === session.avatar);
+
+async function loadBook(name) {
+    const ctx = env.getCtx();
+    if (name !== CARD) return ctx.loadWorldInfo(name);
+    await ctx.unshallowCharacter?.(String(ctx.characters.indexOf(cardOwner())));
+    const char = cardOwner();
+    return { entries: Object.fromEntries(CARD_FIELDS.map((field) => [field, { comment: `Card · ${field}`, content: char.data?.[field] ?? char[field] ?? '' }])) };
+}
+
+/** The prompts that are switched on, in the order they are sent. Slots show where the rest goes. */
+function describePreset() {
+    const { prompts = [], prompt_order: orders = [], preset_settings_openai: name } = env.getCtx().chatCompletionSettings || {};
+    const order = (orders.find((item) => String(item.character_id) === '100001') || orders.at(-1))?.order || [];
+    const parts = order.filter((item) => item.enabled).map((item) => prompts.find((prompt) => prompt.identifier === item.identifier)).filter(Boolean)
+        .map((prompt) => (prompt.marker ? `<slot name="${prompt.name}"/>` : prompt.content?.trim() && `<prompt name="${prompt.name}">\n${prompt.content}\n</prompt>`)).filter(Boolean);
+    return parts.some((part) => part.startsWith('<prompt')) ? { name, text: `<preset name="${name}">\n${parts.join('\n')}\n</preset>` } : null;
+}
+
 function describeEntry(entry) {
     const mode = entry.constant ? 'constant' : `triggered by: ${[...(entry.key || []), ...(entry.keysecondary || [])].join(', ')}`;
     return `<entry uid="${entry.uid}" title="${entry.comment || ''}" mode="${mode}">\n${entry.content}\n</entry>`;
@@ -147,15 +183,11 @@ function describeEntry(entry) {
 
 async function buildMaterial() {
     const ctx = env.getCtx();
-    await ctx.unshallowCharacter?.(ctx.characterId);
-    const char = character();
-    const data = char.data || char;
-    const card = ['description', 'personality', 'scenario', 'mes_example', 'system_prompt', 'post_history_instructions']
-        .filter((field) => data[field]?.trim())
-        .map((field) => `<${field}>\n${data[field]}\n</${field}>`);
+    const card = Object.entries((await loadBook(CARD)).entries);
+    const filled = card.filter(([, { content }]) => content.trim()).map(([field, { content }]) => `<field uid="${field}">\n${content}\n</field>`);
     const parts = [
-        `{{char}} is ${char.name}. {{user}} is ${ctx.name1}.`,
-        `<character_card>\n${card.join('\n')}\n</character_card>`,
+        `{{char}} is ${session.name}. {{user}} is ${ctx.name1}.`,
+        `<character_card>\n${filled.join('\n')}\n</character_card>`,
         `<user_persona>\n${ctx.powerUserSettings?.persona_description || ''}\n</user_persona>`,
     ];
     for (const { name } of books.filter((book) => book.on)) {
@@ -169,6 +201,8 @@ async function buildMaterial() {
             '</worldbook>',
         ].join('\n'));
     }
+    const preset = withPreset && describePreset();
+    if (preset) parts.push(preset.text);
     const { chat, from } = pickChat(chatScope);
     const lines = chat.slice(from)
         .map((message, i) => ({ message, id: from + i }))
@@ -320,6 +354,7 @@ function locate(content, change) {
         return { start, end: start + needle.length };
     };
     if (change.replace === null) return { problem: 'the new text is missing' };
+    if (!content && change.find === '') return { start: 0, end: 0 };
     if (change.find !== null) return once(change.find);
     if (change.from === null || change.to === null) return { problem: 'the quoted text is missing' };
     const first = once(change.from);
@@ -331,7 +366,7 @@ function locate(content, change) {
 /** Plays changes onto copies of the books. Marks each one with its before text or its problem. */
 async function playChanges(changes) {
     const ctx = env.getCtx();
-    const known = new Set(ctx.getWorldInfoNames());
+    const known = new Set([CARD, ...ctx.getWorldInfoNames()]);
     const copies = new Map();
     for (const change of changes) {
         change.problem = '';
@@ -339,9 +374,13 @@ async function playChanges(changes) {
             change.problem = `there is no worldbook called "${change.book}"`;
             continue;
         }
-        if (!copies.has(change.book)) copies.set(change.book, structuredClone(await ctx.loadWorldInfo(change.book)));
+        if (!copies.has(change.book)) copies.set(change.book, structuredClone(await loadBook(change.book)));
         const { entries } = copies.get(change.book);
         if (change.kind === 'add') {
+            if (change.book === CARD) {
+                change.problem = 'the card has no room for a new field';
+                continue;
+            }
             const model = entries[change.like];
             if (!model) change.problem = 'the entry to copy settings from does not exist';
             else if (!change.replace) change.problem = 'the new entry is empty';
@@ -358,7 +397,7 @@ async function playChanges(changes) {
         }
         const entry = entries[change.uid];
         if (!entry) {
-            change.problem = `there is no entry ${change.uid}`;
+            change.problem = `there is no ${change.book === CARD ? 'card field' : 'entry'} ${change.uid}`;
             continue;
         }
         change.title = entry.comment || `uid ${change.uid}`;
@@ -381,9 +420,38 @@ async function checkChanges(target) {
     changes.forEach((change) => { change.on = !change.problem; });
 }
 
+async function saveCard({ entries }) {
+    const ctx = env.getCtx();
+    const { avatar } = session;
+    const old = (await loadBook(CARD)).entries;
+    const fields = Object.fromEntries(CARD_FIELDS.filter((field) => entries[field].content !== old[field].content).map((field) => [field, entries[field].content]));
+    if (!Object.keys(fields).length) return;
+    // Old cards keep a second copy of the first four fields outside "data".
+    const outer = Object.fromEntries(Object.entries(fields).filter(([field]) => CARD_FIELDS.indexOf(field) < 4));
+    const response = await fetch('/api/characters/merge-attributes', {
+        method: 'POST',
+        headers: ctx.getRequestHeaders(),
+        body: JSON.stringify({ avatar, ...outer, data: fields }),
+    });
+    if (!response.ok) throw new Error(`the card could not be written (${response.status})`);
+    await ctx.getOneCharacter(avatar);
+    const index = ctx.characters.findIndex((char) => char.avatar === avatar);
+    await ctx.eventSource.emit(ctx.eventTypes.CHARACTER_EDITED, { detail: { id: index, character: ctx.characters[index] } });
+    // The card editor still holds the old text and would write it back on the next edit.
+    if (String(index) === String(ctx.characterId)) {
+        const { select_selected_character: refreshEditor } = await import('/script.js');
+        refreshEditor(ctx.characterId, { switchMenu: false });
+    }
+}
+
 async function saveBooks(copies, saved = []) {
     const ctx = env.getCtx();
     for (const [name, copy] of copies) {
+        if (name === CARD) {
+            await saveCard(copy);
+            saved.push(name);
+            continue;
+        }
         try {
             await ctx.saveWorldInfo(name, copy, true);
         } catch (error) {
@@ -411,7 +479,7 @@ async function applyChanges() {
     }
     const undo = { at: Date.now(), entries: [] };
     for (const [name, copy] of copies) {
-        const old = (await ctx.loadWorldInfo(name)).entries;
+        const old = (await loadBook(name)).entries;
         for (const [uid, entry] of Object.entries(copy.entries)) {
             if (old[uid]?.content !== entry.content) undo.entries.push({ book: name, uid, before: old[uid]?.content ?? null, after: entry.content });
         }
@@ -439,7 +507,7 @@ async function undoLast() {
     const copies = new Map();
     let kept = 0;
     for (const { book, uid, before, after } of last.entries) {
-        if (!copies.has(book)) copies.set(book, structuredClone(await ctx.loadWorldInfo(book)));
+        if (!copies.has(book)) copies.set(book, structuredClone(await loadBook(book)));
         const { entries } = copies.get(book);
         // An entry that was edited again since then is left alone.
         if (entries[uid]?.content !== after) kept += 1;
@@ -567,6 +635,7 @@ async function renderEstimate() {
 function renderSetup() {
     const s = settings();
     const ctx = env.getCtx();
+    const preset = describePreset();
     const { chat, from } = pickChat('new');
     const count = chat.slice(from).filter((message) => !message.is_system).length;
     const option = (value, label, chosen) => `<option value="${esc(value)}" ${value === chosen ? 'selected' : ''}>${esc(label)}</option>`;
@@ -583,6 +652,9 @@ function renderSetup() {
             <div class="cai-cl-row"><span>Worldbooks</span><div class="cai-cl-books">
                 ${books.map((book, i) => `<button type="button" data-book="${i}" class="${book.on ? 'is-on' : ''}">${esc(book.name)}</button>`).join('') || '<i>none linked</i>'}
             </div></div>
+            ${preset ? `<div class="cai-cl-row"><span>Preset</span><div class="cai-cl-books">
+                <button type="button" data-do="preset" class="${withPreset ? 'is-on' : ''}">${esc(preset.name)}</button>
+            </div></div>` : ''}
             <div class="cai-cl-row"><span>Conventions</span><div class="cai-cl-books">
                 <button type="button" data-do="rules">${rules ? `Loaded · ${rules.length.toLocaleString('en')} characters` : 'Choose file…'}</button>
                 <button type="button" data-do="rules-paste">Paste…</button>
@@ -651,6 +723,10 @@ function buildDom() {
         fix: () => send(`These changes could not be placed. Copy the current text exactly and send only these again:\n${openChanges()
             .filter((change) => change.problem).map((change) => `- ${change.title || `uid ${change.uid}`}: ${change.problem}`).join('\n')}`),
         rules: () => root.querySelector('input[type="file"]').click(),
+        preset: () => {
+            withPreset = !withPreset;
+            render();
+        },
         'rules-paste': () => {
             pasting = !pasting;
             render();

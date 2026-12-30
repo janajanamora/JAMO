@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.14.0 — stylesheet
+   Cai Header Bar v1.15.0 — stylesheet
    - #cai-top-header lives INSIDE #top-settings-holder (absolute, inset: 0).
      We only change the bar HEIGHT via --topBarBlockSize (ST derives #sheld /
      drawer offsets from it). We never touch `top` or safe-area insets.

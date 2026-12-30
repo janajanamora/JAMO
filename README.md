@@ -1,4 +1,4 @@
-# Cai Header Bar (SillyTavern / TauriTavern Extension) v1.14.0
+# Cai Header Bar (SillyTavern / TauriTavern Extension) v1.15.0
 
 为 SillyTavern / TauriTavern（iOS）提供仿 Character.AI 的顶栏与底部输入体验，配合 `Cai-Inspired Mod (iOS Polished)` 主题使用效果最好。
 
@@ -12,7 +12,7 @@
 - **批量清理聊天**：🪄 扩展菜单 → **Clean up chats**（或扩展设置里的按钮、`/cai-clean`）。列出当前角色所有聊天文件（日期 / 条数 / 大小，按最新排序），勾选后点两次 Delete 删除。当前打开的那条不能选。群聊不支持。
 - **朗读**：角色头像下面的 ▶，用 Gemini 语音朗读这条消息，再点停止。可走 Vertex AI、Google AI Studio 或 OpenRouter；3.8 最自然。演技指示：Vertex 上 3.8 / 3.1 都能写，其他两条线路只有 3.1 能写。每个角色单独选声音。每个角色保留最近 3 条音频（存在 TT 的 `user/files`，跟着导出 / 同步走），重播不再请求。key 存在 TauriTavern 自己的密钥库里，扩展不保存。
 - **收藏语音**：点气泡弹出的工具条里的 ♥，压成 mp3（约 0.5 MB / 分钟）永久保存。🪄 扩展菜单 → **Favourite voices** 随时回听、按角色筛选、导出、删除。文件在 TT 的 `user/files`，跟着导出 / 同步走。mp3 编码用 lamejs（LGPL-3.0，见 `lib/`）。
-- **Claudor**：🪄 扩展菜单 → **Claudor**。不经过聊天框，直接用 API（OpenRouter / Claude API / Vertex Gemini）改当前角色的世界书：读原始文件、列出改动前后对比、勾选后才保存，可撤销。`{{user}}` / `{{char}}` 不会被替换。可以导入自己的整理规范（存在 `user/files`，不进仓库）。
+- **Claudor**：🪄 扩展菜单 → **Claudor**。不经过聊天框，直接用 API（OpenRouter / Claude API / Vertex Gemini）改当前角色的世界书和角色卡（也能读当前预设，但不改）：读原始文件、列出改动前后对比、勾选后才保存，可撤销。`{{user}}` / `{{char}}` 不会被替换。可以导入自己的整理规范（存在 `user/files`，不进仓库）。
 - **听力模式**（默认关）：新回复先糊住，点 ▶ 照样能听，点气泡才显示文字。🪄 扩展菜单 → **Listening mode** 一键开关。可选：回复写完后自动备好语音，或备好直接播放（每条回复都会用一次语音额度）。
 - 快捷命令 `/cai-header` 开关整个扩展（万一顶栏出问题也能救回来）。
 
