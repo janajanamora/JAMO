@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.13.0 — stylesheet
+   Cai Header Bar v1.14.0 — stylesheet
    - #cai-top-header lives INSIDE #top-settings-holder (absolute, inset: 0).
      We only change the bar HEIGHT via --topBarBlockSize (ST derives #sheld /
      drawer offsets from it). We never touch `top` or safe-area insets.
@@ -302,12 +302,14 @@ html body.cai-header-active.cai-hide-placeholder #send_textarea::placeholder {
 
 /* ---------------- Chat Cleaner (bulk delete old chat files) ---------------- */
 #cai-cleaner,
-#cai-favs {
+#cai-favs,
+#cai-claudor {
     display: none;
 }
 
 body.cai-cleaner-open #cai-cleaner,
-body.cai-favs-open #cai-favs {
+body.cai-favs-open #cai-favs,
+body.cai-claudor-open #cai-claudor {
     position: fixed;
     inset: 0;
     z-index: 30000;
@@ -317,7 +319,7 @@ body.cai-favs-open #cai-favs {
     background: rgba(0, 0, 0, 0.55);
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-sheet {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-sheet {
     width: 100%;
     max-width: 640px;
     max-height: 86dvh;
@@ -333,7 +335,7 @@ body.cai-favs-open #cai-favs {
     overflow: hidden;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-head {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -341,7 +343,7 @@ body.cai-favs-open #cai-favs {
     padding: 14px 14px 8px 18px;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-title {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-title {
     font-size: 17px;
     font-weight: 600;
     white-space: nowrap;
@@ -349,7 +351,7 @@ body.cai-favs-open #cai-favs {
     text-overflow: ellipsis;
 }
 
-:is(#cai-cleaner, #cai-favs) button {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) button {
     appearance: none;
     -webkit-appearance: none;
     font: inherit;
@@ -358,7 +360,7 @@ body.cai-favs-open #cai-favs {
     -webkit-tap-highlight-color: transparent;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-x {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-x {
     width: 38px;
     height: 38px;
     border: none;
@@ -368,7 +370,7 @@ body.cai-favs-open #cai-favs {
     flex-shrink: 0;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-tools {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -376,7 +378,7 @@ body.cai-favs-open #cai-favs {
     padding: 0 16px 10px;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-tools button {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-tools button {
     border: 1px solid rgba(255, 255, 255, 0.1);
     background: var(--cai-surface-2, #262b33);
     border-radius: 999px;
@@ -384,13 +386,13 @@ body.cai-favs-open #cai-favs {
     font-size: 13.5px;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-summary {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-summary {
     margin-left: auto;
     font-size: 13px;
     color: var(--cai-muted, #7e858f);
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-list {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-list {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -400,7 +402,7 @@ body.cai-favs-open #cai-favs {
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-row {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-row {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -410,16 +412,16 @@ body.cai-favs-open #cai-favs {
     cursor: pointer;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-row.is-checked {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-row.is-checked {
     background: rgba(229, 83, 83, 0.1);
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-row.is-open {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-row.is-open {
     opacity: 0.55;
     cursor: default;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-row input {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-row input {
     width: 20px;
     height: 20px;
     flex-shrink: 0;
@@ -427,46 +429,46 @@ body.cai-favs-open #cai-favs {
     accent-color: #e05656;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-info {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-info {
     display: flex;
     flex-direction: column;
     min-width: 0;
     gap: 2px;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-name {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-name {
     font-size: 14.5px;
     line-height: 1.3;
     white-space: normal;
     overflow-wrap: anywhere;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-meta {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-meta {
     font-size: 12.5px;
     color: var(--cai-muted, #7e858f);
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-empty {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-empty {
     padding: 28px 8px;
     text-align: center;
     color: var(--cai-muted, #7e858f);
     font-size: 14px;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-foot {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-foot {
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 12px 16px 16px;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-note {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-note {
     flex: 1;
     font-size: 12px;
     color: var(--cai-muted, #7e858f);
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-delete {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-delete {
     border: none;
     border-radius: 12px;
     padding: 11px 18px;
@@ -477,12 +479,12 @@ body.cai-favs-open #cai-favs {
     white-space: nowrap;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-delete.is-armed {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-delete.is-armed {
     background: #d64545;
     color: #fff;
 }
 
-:is(#cai-cleaner, #cai-favs) .cai-cleaner-delete:disabled {
+:is(#cai-cleaner, #cai-favs, #cai-claudor) .cai-cleaner-delete:disabled {
     opacity: 0.4;
     cursor: default;
 }
@@ -686,4 +688,298 @@ body:not(.cai-read-aloud) .cai-fav-btn,
 #cai-favs .cai-fav-text.is-open {
     display: block;
     white-space: pre-line;
+}
+
+/* ---------------- Claudor ---------------- */
+body.cai-claudor-open #cai-claudor {
+    inset: var(--cai-cl-top, 0) 0 auto;
+    height: var(--cai-cl-height, 100dvh);
+}
+
+#cai-claudor .cai-cleaner-sheet {
+    height: 90%;
+    max-height: none;
+}
+
+#cai-claudor [hidden] {
+    display: none !important;
+}
+
+#cai-claudor .cai-cl-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+#cai-claudor :is(.cai-cl-tools button:not(.cai-cleaner-x), .cai-cl-actions button, .cai-cl-books button) {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--cai-surface-2, #262b33);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 13px;
+}
+
+#cai-claudor .cai-cl-form .cai-cl-row .cai-cl-books button.is-on {
+    background: var(--cai-read-color, #5b93f5);
+    color: #fff;
+}
+
+#cai-claudor .cai-cl-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 15px;
+    line-height: 1.45;
+}
+
+#cai-claudor .cai-cl-update {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    gap: 2px;
+    padding: 13px 16px;
+    border: none;
+    border-radius: 14px;
+    background: var(--cai-read-color, #5b93f5);
+    color: #fff;
+    text-align: left;
+    font-size: 15.5px;
+}
+
+#cai-claudor .cai-cl-update span {
+    font-size: 13px;
+    opacity: 0.85;
+}
+
+#cai-claudor :is(.cai-cl-estimate, .cai-cl-status, .cai-cl-keys) {
+    margin: 8px 2px;
+    font-size: 13px;
+    color: var(--cai-muted, #8b929c);
+}
+
+#cai-claudor .cai-cl-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    margin: 0;
+    padding: 6px 2px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    font-size: 14.5px;
+}
+
+#cai-claudor .cai-cl-row > span {
+    flex: 0 0 104px;
+    color: var(--cai-muted, #8b929c);
+}
+
+/* 16px keeps iOS from zooming in on focus. */
+#cai-claudor .cai-cl-row :is(select, input[type="text"]) {
+    flex: 1;
+    min-width: 0;
+    height: 36px;
+    margin: 0;
+    padding: 0 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    background: var(--cai-surface-2, #262b33);
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+}
+
+#cai-claudor .cai-cl-books {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+#cai-claudor .cai-cl-user {
+    width: fit-content;
+    max-width: 85%;
+    margin: 14px 0 14px auto;
+    padding: 9px 14px;
+    border-radius: 16px;
+    background: var(--cai-surface-2, #262b33);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#cai-claudor .cai-cl-note {
+    margin-bottom: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#cai-claudor .cai-cl-change {
+    margin-bottom: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+#cai-claudor .cai-cl-change:is(.is-skipped, .is-undone) {
+    opacity: 0.5;
+}
+
+#cai-claudor .cai-cl-change.is-bad {
+    border-color: rgba(229, 83, 83, 0.55);
+}
+
+#cai-claudor .cai-cl-change-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 42px;
+    margin: 0;
+    padding: 6px 12px;
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 14px;
+}
+
+#cai-claudor .cai-cl-change-head input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: var(--cai-read-color, #5b93f5);
+}
+
+#cai-claudor .cai-cl-change-title {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+#cai-claudor .cai-cl-tag {
+    font-size: 12.5px;
+    color: var(--cai-muted, #8b929c);
+    white-space: nowrap;
+}
+
+#cai-claudor .cai-cl-problem {
+    margin: 8px 12px;
+    font-size: 13px;
+    color: #f0a3a3;
+}
+
+#cai-claudor .cai-cl-keys {
+    margin: 8px 12px 0;
+}
+
+#cai-claudor .cai-cl-diff {
+    max-height: 230px;
+    overflow: hidden;
+    font-size: 13.5px;
+    line-height: 1.45;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    mask-image: linear-gradient(#000 190px, transparent 230px);
+    -webkit-mask-image: linear-gradient(#000 190px, transparent 230px);
+}
+
+#cai-claudor .cai-cl-diff.is-open {
+    max-height: none;
+    mask-image: none;
+    -webkit-mask-image: none;
+}
+
+#cai-claudor :is(.cai-cl-before, .cai-cl-after) {
+    padding: 8px 12px;
+    white-space: pre-wrap;
+}
+
+#cai-claudor .cai-cl-before {
+    color: var(--cai-muted, #8b929c);
+    background: rgba(229, 83, 83, 0.07);
+}
+
+#cai-claudor .cai-cl-after {
+    background: rgba(76, 175, 110, 0.08);
+}
+
+#cai-claudor del {
+    color: #f0a3a3;
+}
+
+#cai-claudor ins {
+    color: #9be0b0;
+    text-decoration: none;
+}
+
+#cai-claudor .cai-cl-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+#cai-claudor .cai-cl-apply {
+    margin: 10px 16px 0;
+    padding: 12px;
+    border: none;
+    border-radius: 12px;
+    background: var(--cai-read-color, #5b93f5);
+    color: #fff;
+    font-size: 15.5px;
+    font-weight: 600;
+}
+
+#cai-claudor .cai-cl-apply:disabled {
+    opacity: 0.4;
+}
+
+#cai-claudor .cai-cl-bar {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+#cai-claudor .cai-cl-input {
+    flex: 1;
+    min-height: 42px;
+    margin: 0;
+    padding: 10px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 21px;
+    background: var(--cai-surface-2, #262b33);
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+    line-height: 1.3;
+    resize: none;
+}
+
+#cai-claudor .cai-cl-send {
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--cai-read-color, #5b93f5);
+    color: #fff;
+    font-size: 16px;
+}
+
+#cai-claudor .cai-cl-paste {
+    padding-bottom: 12px;
+}
+
+#cai-claudor .cai-cl-paste textarea {
+    width: 100%;
+    height: 120px;
+    margin: 0 0 8px;
+    padding: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    background: var(--cai-surface-2, #262b33);
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+    resize: none;
 }

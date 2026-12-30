@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cai Header Bar v1.13.0 — SillyTavern / TauriTavern Extension
+   Cai Header Bar v1.14.0 — SillyTavern / TauriTavern Extension
    - #cai-top-header is mounted inside #top-settings-holder (absolute, inset 0),
      so it inherits TauriTavern's native top coordinate. We never touch `top`,
      never add safe-area insets (the iOS host already removed them).
@@ -1696,6 +1696,16 @@
         document.body.classList.remove('cai-cleaner-open');
     }
 
+    async function openClaudorPanel() {
+        try {
+            const { openClaudor } = await import(new URL('./claudor.js', import.meta.url).href);
+            await openClaudor({ getCtx, getSettings, saveSettings, escapeHtml, uploadFile, hashText });
+        } catch (error) {
+            console.error('[Cai Header Bar] Claudor', error);
+            window.toastr?.error?.(error.message, 'Claudor');
+        }
+    }
+
     function addMenuItems(attempt = 0) {
         const menu = document.getElementById('extensionsMenu');
         if (!menu) {
@@ -1714,6 +1724,7 @@
         };
         add('cai_listen_item', 'fa-headphones', 'Listening mode', () => setListenFirst(!getSettings().listenFirst));
         add('cai_favs_item', 'fa-heart', 'Favourite voices', openFavourites);
+        add('cai_claudor_item', 'fa-feather', 'Claudor', openClaudorPanel);
         add('cai_chat_cleaner_item', 'fa-broom', 'Clean up chats', () => openCleaner());
         syncListenMenuItem();
     }
